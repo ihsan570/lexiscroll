@@ -10,8 +10,9 @@ import { useAppNavigation } from "./NavigationContext";
 import { useAppData } from "./AppDataContext";
 import YouGlishSheet from "./YouGlishSheet";
 import {
-  setLexiCardMastered,
+  ensureLexiCard,
   setLexiCardSaved,
+  toggleLexiCardMastered,
 } from "../db/database";
 import { buildFeedQueue } from "../services/feedQueue";
 import { speakText } from "../services/tts";
@@ -61,7 +62,7 @@ function getEntryStatus(card: LexiCard | undefined): string {
   if (card?.mastered) {
     return "Mastered";
   }
-  if (card && card.reviewCount > 0) {
+  if (card && (card.saved || card.reviewCount > 0)) {
     return "Review";
   }
   return "New";
@@ -85,7 +86,7 @@ function getFeedMix(value: unknown): FeedMixRatios {
 }
 
 export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
-  const { openProfile } = useAppNavigation();
+  const { openProfile, navigateToTab } = useAppNavigation();
   const { entries, cards, settings, refreshData } = useAppData();
   const [scope, setScope] = useState<FeedScope>(
     isFeedScope(filter.scope) ? filter.scope : "for-you",
@@ -114,6 +115,27 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     () => new Map(cards.map((card) => [card.entryId, card])),
     [cards],
   );
+
+  useEffect(() => {
+    const lastIndex = Math.max(0, queue.length - 1);
+    // Keep local scroll state within the bounds of the externally filtered queue.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setActiveIndex((current) => Math.min(current, lastIndex));
+
+    const scroller = scrollerRef.current;
+    if (!scroller) {
+      return;
+    }
+    if (queue.length === 0) {
+      scroller.scrollTop = 0;
+      return;
+    }
+
+    const maxScrollTop = lastIndex * scroller.clientHeight;
+    if (scroller.scrollTop > maxScrollTop) {
+      scroller.scrollTop = maxScrollTop;
+    }
+  }, [queue.length]);
 
   useEffect(() => {
     const targetId = filter.initialEntryId;
@@ -158,10 +180,11 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     async (entryId: string, action: "save" | "master") => {
       try {
         const card = cardsByEntry.get(entryId);
+        await ensureLexiCard(entryId);
         const updated =
           action === "save"
             ? await setLexiCardSaved(entryId, !card?.saved)
-            : await setLexiCardMastered(entryId, true);
+            : await toggleLexiCardMastered(entryId);
 
         if (updated) {
           await refreshData();
@@ -179,6 +202,14 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     setActiveIndex(0);
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
+    }
+  };
+
+  const backToLibrary = () => {
+    if (onBack) {
+      onBack();
+    } else {
+      navigateToTab("library");
     }
   };
 
@@ -249,6 +280,14 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                 ? "There are no cards due for review right now."
                 : "Try another feed or type filter."}
             </p>
+            <button
+              type="button"
+              className="feed-empty__back"
+              onClick={backToLibrary}
+            >
+              <ArrowLeft size={16} />
+              Back to Library
+            </button>
           </div>
         ) : (
           queue.map((entry, index) => {
@@ -317,11 +356,14 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   <button
                     type="button"
                     className={card?.mastered ? "is-selected" : ""}
-                    aria-label="Know It"
+                    aria-label={
+                      card?.mastered ? "Remove mastered status" : "Know It"
+                    }
+                    aria-pressed={Boolean(card?.mastered)}
                     onClick={() => void updateCard(entry.id, "master")}
                   >
                     <Check size={21} />
-                    <span>Know It</span>
+                    <span>{card?.mastered ? "Mastered" : "Know It"}</span>
                   </button>
                   <button
                     type="button"

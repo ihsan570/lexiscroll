@@ -770,6 +770,26 @@
   line-height: 1.5;
 }
 
+.feed-empty__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  color: #101010;
+  font-size: 12px;
+  font-weight: 650;
+  background: var(--accent);
+  border: 0;
+  border-radius: 11px;
+}
+
+.feed-empty__back:focus-visible {
+  outline: 2px solid #f5f5f5;
+  outline-offset: 3px;
+}
+
 .feed-active-index {
   position: absolute;
   width: 1px;

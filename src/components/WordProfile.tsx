@@ -10,8 +10,8 @@ import { useAppNavigation } from "./NavigationContext";
 import {
   db,
   ensureLexiCard,
-  setLexiCardMastered,
   setLexiCardSaved,
+  toggleLexiCardMastered,
 } from "../db/database";
 import { fetchDictionaryEntry } from "../services/dictionaryApi";
 import { speakText } from "../services/tts";
@@ -231,7 +231,11 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
   }
 
   const note = noteState?.id === entryId ? noteState.text : "";
-  const status = card?.mastered ? "Mastered" : card?.reviewCount ? "Learning" : "New";
+  const status = card?.mastered
+    ? "Mastered"
+    : card?.saved || card?.reviewCount
+      ? "Learning"
+      : "New";
   const synonyms = [
     ...new Set(
       entry.meanings.flatMap((meaning) =>
@@ -246,7 +250,7 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
       if (action === "save") {
         await setLexiCardSaved(entryId, !card?.saved);
       } else {
-        await setLexiCardMastered(entryId, !card?.mastered);
+        await toggleLexiCardMastered(entryId);
       }
       await refreshData();
       setActionError(null);
@@ -352,6 +356,10 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
             <button
               type="button"
               className={card?.mastered ? "is-selected" : ""}
+              aria-label={
+                card?.mastered ? "Remove mastered status" : "Mark as mastered"
+              }
+              aria-pressed={Boolean(card?.mastered)}
               onClick={() => void runAction("master")}
             >
               <Check size={17} />

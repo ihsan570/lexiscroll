@@ -119,21 +119,29 @@ export async function setLexiCardSaved(
   return updated;
 }
 
-export async function setLexiCardMastered(
+export async function toggleLexiCardMastered(
   entryId: string,
-  mastered: boolean,
 ): Promise<LexiCard | undefined> {
-  const card = await db.cards.get(entryId);
-  if (!card) {
-    return undefined;
-  }
+  return db.transaction("rw", db.cards, async () => {
+    const card = await db.cards.get(entryId);
+    if (!card) {
+      return undefined;
+    }
 
-  const updated: LexiCard = {
-    ...card,
-    mastered,
-    updatedAt: Date.now(),
-  };
-  await db.cards.put(updated);
-  return updated;
+    const wasMastered = card.mastered;
+    const updated: LexiCard = {
+      ...card,
+      mastered: !wasMastered,
+      ...(wasMastered
+        ? {
+            fsrsCard: createEmptyCard(new Date()) as Card,
+            reviewCount: 0,
+          }
+        : {}),
+      updatedAt: Date.now(),
+    };
+    await db.cards.put(updated);
+    return updated;
+  });
 }
 

@@ -234,7 +234,13 @@ export default function LibraryView() {
             >
               <span className={`library-tile__dot library-tile__dot--${typeColors[entry.type]}`} />
               <strong>{entry.term}</strong>
-              <span>{card?.mastered ? "Mastered" : card?.reviewCount ? "Learning" : "New"}</span>
+              <span>
+                {card?.mastered
+                  ? "Mastered"
+                  : card?.saved || card?.reviewCount
+                    ? "Learning"
+                    : "New"}
+              </span>
             </button>
           );
         })}
