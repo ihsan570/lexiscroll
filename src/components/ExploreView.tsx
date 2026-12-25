@@ -1,22 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Search, Shuffle } from "lucide-react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import {
+  ArrowUpRight,
+  Bookmark,
+  LoaderCircle,
+  Search,
+  X,
+} from "lucide-react";
 import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
-import { db } from "../db/database";
+import { db, toggleLexiCardSaved } from "../db/database";
 import { fetchDictionaryEntry } from "../services/dictionaryApi";
 import {
   searchLexiScroll,
   type SearchSuggestion,
 } from "../services/searchApi";
 import type { LexiEntry, SearchHistoryItem } from "../types/lexiscroll";
-
-const statusLabels: Record<SearchSuggestion["status"], string> = {
-  mastered: "Mastered",
-  learning: "Learning",
-  saved: "Saved",
-  cached: "Offline",
-  cloud: "Online",
-};
 
 const exploreCategories = [
   "Trending",
@@ -44,7 +42,7 @@ function getWordOfDay(entries: LexiEntry[]): LexiEntry | undefined {
 }
 
 export default function ExploreView() {
-  const { entries, cards, refreshData } = useAppData();
+  const { entries, cards, refreshData, upsertEntries } = useAppData();
   const { openProfile } = useAppNavigation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Trending");
@@ -53,7 +51,25 @@ export default function ExploreView() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openingTerm, setOpeningTerm] = useState<string | null>(null);
+  const [savingTerms, setSavingTerms] = useState<Set<string>>(() => new Set());
   const wordOfDay = useMemo(() => getWordOfDay(entries), [entries]);
+  const entriesByTerm = useMemo(
+    () => new Map(entries.map((entry) => [entry.term.toLowerCase(), entry])),
+    [entries],
+  );
+  const entriesByAlias = useMemo(
+    () =>
+      new Map(
+        entries.flatMap((entry) =>
+          (entry.aliases ?? []).map((alias) => [alias.toLowerCase(), entry] as const),
+        ),
+      ),
+    [entries],
+  );
+  const cardsByEntryId = useMemo(
+    () => new Map(cards.map((card) => [card.entryId, card])),
+    [cards],
+  );
   const collections = useMemo(
     () =>
       collectionLabels
@@ -113,17 +129,6 @@ export default function ExploreView() {
         .then((suggestions) => {
           if (active) {
             setResults(suggestions);
-            return db.searchHistory
-              .orderBy("openedAt")
-              .reverse()
-              .limit(5)
-              .toArray();
-          }
-          return [];
-        })
-        .then((items) => {
-          if (active) {
-            setRecent(items);
           }
         })
         .catch((reason: unknown) => {
@@ -148,7 +153,12 @@ export default function ExploreView() {
 
   const openTerm = async (term: string, localEntry?: LexiEntry) => {
     if (localEntry) {
-      openProfile(localEntry.id);
+      openProfile(
+        localEntry.id,
+        localEntry.term.trim().toLowerCase() === term.trim().toLowerCase()
+          ? undefined
+          : term,
+      );
       return;
     }
 
@@ -160,7 +170,12 @@ export default function ExploreView() {
         return;
       }
       await refreshData();
-      openProfile(entry.id);
+      openProfile(
+        entry.id,
+        entry.term.trim().toLowerCase() === term.trim().toLowerCase()
+          ? undefined
+          : term,
+      );
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Could not load that entry.",
@@ -170,14 +185,79 @@ export default function ExploreView() {
     }
   };
 
-  const discoverRandom = () => {
-    const mastered = new Set(
-      cards.filter((card) => card.mastered).map((card) => card.entryId),
-    );
-    const unfamiliar = entries.filter((entry) => !mastered.has(entry.id));
-    const entry = unfamiliar[Math.floor(Math.random() * unfamiliar.length)];
-    if (entry) {
-      openProfile(entry.id);
+  const recordSearch = async (term: string) => {
+    const normalized = term.trim().toLowerCase();
+    if (!normalized) {
+      return;
+    }
+
+    const item = { term: normalized, openedAt: Date.now() };
+    try {
+      await db.searchHistory.put(item);
+      setRecent((current) =>
+        [item, ...current.filter((recentItem) => recentItem.term !== normalized)].slice(
+          0,
+          5,
+        ),
+      );
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not save this search.",
+      );
+    }
+  };
+
+  const selectSuggestion = (suggestion: SearchSuggestion) => {
+    void recordSearch(suggestion.term);
+    void openTerm(suggestion.term, suggestion.localEntry);
+  };
+
+  const saveSuggestion = async (
+    event: MouseEvent<HTMLButtonElement>,
+    suggestion: SearchSuggestion,
+  ) => {
+    event.stopPropagation();
+    const key = suggestion.term.toLowerCase();
+    if (savingTerms.has(key)) {
+      return;
+    }
+
+    setSavingTerms((current) => new Set(current).add(key));
+    setError(null);
+    try {
+      let entry =
+        entriesByTerm.get(key) ??
+        entriesByAlias.get(key) ??
+        suggestion.localEntry;
+      if (!entry) {
+        const fetchedEntry = await fetchDictionaryEntry(suggestion.term);
+        if (!fetchedEntry) {
+          setError(`No definition is available for “${suggestion.term}”.`);
+          return;
+        }
+        entry = fetchedEntry;
+        await upsertEntries([entry]);
+      }
+
+      if (suggestion.localEntry || entriesByTerm.has(key)) {
+        await toggleLexiCardSaved(entry);
+      } else {
+        const card = await db.cards.get(entry.id);
+        if (!card?.saved) {
+          await toggleLexiCardSaved(entry);
+        }
+      }
+      await refreshData();
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not save this word.",
+      );
+    } finally {
+      setSavingTerms((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
     }
   };
 
@@ -185,21 +265,24 @@ export default function ExploreView() {
 
   return (
     <section className="explore-view" aria-label="Explore vocabulary">
-      <header className="explore-heading">
-        <div>
-          <span className="eyebrow">DISCOVER</span>
-          <h1>Explore</h1>
-        </div>
-      </header>
-
-      <div className="explore-search-row">
-        <label className="explore-search">
-          <Search size={18} />
+      <form
+        className="explore-search-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void recordSearch(query);
+        }}
+      >
+        <div className="explore-search">
+          <Search size={18} aria-hidden="true" />
           <input
             type="search"
             value={query}
             onChange={(event) => {
-              setQuery(event.target.value);
+              const value = event.target.value;
+              setQuery(value);
+              if (!value.trim()) {
+                setSearching(false);
+              }
               setResults([]);
               setError(null);
             }}
@@ -207,16 +290,30 @@ export default function ExploreView() {
             aria-label="Search vocabulary"
             autoComplete="off"
           />
-        </label>
+          <button
+            className="explore-search-reset"
+            type="button"
+            onClick={() => {
+              setQuery("");
+              setResults([]);
+              setError(null);
+              setCategory("Trending");
+            }}
+            disabled={!query}
+            aria-label="Clear search"
+          >
+            <X size={16} />
+          </button>
+        </div>
         <button
-          className="explore-random"
-          type="button"
-          onClick={discoverRandom}
-          aria-label="Discover a random word"
+          className="visually-hidden"
+          type="submit"
+          tabIndex={-1}
+          aria-hidden="true"
         >
-          <Shuffle size={18} />
+          Search
         </button>
-      </div>
+      </form>
 
       {error && (
         <p className="explore-error" role="alert">
@@ -232,30 +329,65 @@ export default function ExploreView() {
           </div>
           {visibleResults.length > 0 ? (
             <div className="suggestion-list">
-              {visibleResults.map((suggestion) => (
-                <button
-                  type="button"
-                  className="suggestion"
-                  key={suggestion.term}
-                  disabled={openingTerm === suggestion.term}
-                  onClick={() =>
-                    void openTerm(suggestion.term, suggestion.localEntry)
-                  }
-                >
-                  <span className="suggestion__body">
-                    <strong>{suggestion.term}</strong>
-                    <span data-entry-type={suggestion.type}>
-                      {suggestion.type.replace("_", " ")}
-                    </span>
-                  </span>
-                  <span
-                    className={`suggestion-status suggestion-status--${suggestion.status}`}
+              {visibleResults.map((suggestion) => {
+                const key = suggestion.term.toLowerCase();
+                const entry =
+                  entriesByTerm.get(key) ??
+                  entriesByAlias.get(key) ??
+                  suggestion.localEntry;
+                const card = entry
+                  ? cardsByEntryId.get(entry.id)
+                  : undefined;
+                const isSaving = savingTerms.has(key);
+                const hasProgress = Boolean(card?.mastered || card?.saved || card?.reviewCount);
+
+                return (
+                  <div
+                    className="suggestion"
+                    key={suggestion.term}
                   >
-                    {statusLabels[suggestion.status]}
-                  </span>
-                  <ArrowUpRight size={16} aria-hidden="true" />
-                </button>
-              ))}
+                    <button
+                      className="suggestion__open"
+                      type="button"
+                      disabled={openingTerm === suggestion.term}
+                      onClick={() => selectSuggestion(suggestion)}
+                    >
+                      <span className="suggestion__body">
+                        <strong>{suggestion.term}</strong>
+                        {hasProgress && (
+                          <span
+                            className={`suggestion__status-dot ${
+                              card?.mastered
+                                ? "suggestion__status-dot--mastered"
+                                : "suggestion__status-dot--learning"
+                            }`}
+                            role="img"
+                            aria-label={card?.mastered ? "Mastered" : "Learning"}
+                          />
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      className={`suggestion__save${card?.saved ? " is-saved" : ""}`}
+                      type="button"
+                      aria-label={card?.saved ? `Remove ${suggestion.term} from saved` : `Save ${suggestion.term}`}
+                      aria-pressed={Boolean(card?.saved)}
+                      disabled={isSaving}
+                      onClick={(event) => void saveSuggestion(event, suggestion)}
+                    >
+                      {isSaving ? (
+                        <LoaderCircle
+                          className="suggestion__save-spinner"
+                          size={17}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Bookmark size={17} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           ) : !searching ? (
             <div className="explore-empty">
@@ -293,7 +425,11 @@ export default function ExploreView() {
               <div className="recent-searches__list">
                 {recent.map((item) => {
                   const localEntry = entries.find(
-                    (entry) => entry.term.toLowerCase() === item.term,
+                    (entry) =>
+                      entry.term.toLowerCase() === item.term ||
+                      entry.aliases?.some(
+                        (alias) => alias.toLowerCase() === item.term,
+                      ),
                   );
                   return (
                     <button

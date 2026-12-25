@@ -1,5 +1,10 @@
 import { db, upsertLexiEntries } from "../db/database";
 import type { LexiEntry, WordMeaning } from "../types/lexiscroll";
+import {
+  getWordStem,
+  mergeWordForm,
+  wordStemsMatch,
+} from "../utils/wordForms";
 
 interface FreeDictionaryDefinition {
   definition: string;
@@ -25,6 +30,7 @@ interface FreeDictionaryResponse {
 
 interface DatamuseResult {
   word: string;
+  score?: number;
   tags?: string[];
 }
 
@@ -54,6 +60,7 @@ function isDatamuseResult(value: unknown): value is DatamuseResult {
   }
   return (
     typeof value.word === "string" &&
+    (!("score" in value) || typeof value.score === "number") &&
     (!("tags" in value) ||
       (Array.isArray(value.tags) &&
         value.tags.every((tag) => typeof tag === "string")))
@@ -217,6 +224,73 @@ function isFreeDictionaryResponse(
   );
 }
 
+export async function groupOnlineWordEntries(
+  entries: LexiEntry[],
+): Promise<LexiEntry[]> {
+  const storedWords = await db.entries.where("type").equals("word").toArray();
+  const storedWordsById = new Map(
+    storedWords.map((candidate) => [candidate.id, candidate]),
+  );
+  const grouped = new Map<string, LexiEntry>();
+
+  for (const entry of entries) {
+    if (entry.type !== "word") {
+      grouped.set(entry.id, entry);
+      continue;
+    }
+
+    const normalizedTerm = entry.term.trim().toLowerCase();
+    const candidatesById = new Map(storedWordsById);
+    for (const candidate of grouped.values()) {
+      if (candidate.type === "word" && storedWordsById.has(candidate.id)) {
+        candidatesById.set(candidate.id, candidate);
+      }
+    }
+    const candidates = [...candidatesById.values()];
+    const exactEntry = candidates.find(
+      (candidate) => candidate.term.trim().toLowerCase() === normalizedTerm,
+    );
+    if (exactEntry) {
+      grouped.set(exactEntry.id, exactEntry);
+      continue;
+    }
+
+    const aliasOwner = candidates.find((candidate) =>
+      candidate.aliases?.some(
+        (alias) => alias.trim().toLowerCase() === normalizedTerm,
+      ),
+    );
+    if (aliasOwner) {
+      grouped.set(aliasOwner.id, mergeWordForm(aliasOwner, entry));
+      continue;
+    }
+
+    const stem = getWordStem(entry.term);
+    if (!stem) {
+      grouped.set(entry.id, entry);
+      continue;
+    }
+
+    const canonical = candidates
+      .filter((candidate) => wordStemsMatch(candidate.term, entry.term))
+      .sort(
+        (left, right) =>
+          left.term.length - right.term.length ||
+          (right.forms?.length ?? 0) - (left.forms?.length ?? 0) ||
+          (left.frequencyRank ?? Number.POSITIVE_INFINITY) -
+            (right.frequencyRank ?? Number.POSITIVE_INFINITY) ||
+          left.term.localeCompare(right.term),
+      )[0];
+    if (canonical) {
+      grouped.set(canonical.id, mergeWordForm(canonical, entry));
+    } else {
+      grouped.set(entry.id, entry);
+    }
+  }
+
+  return [...grouped.values()];
+}
+
 async function fetchWordFromApi(
   term: string,
   signal?: AbortSignal,
@@ -271,9 +345,10 @@ async function fetchWordFromApi(
 export async function fetchDictionaryEntry(
   term: string,
   signal?: AbortSignal,
-  options: { persist?: boolean } = {},
+  options: { persist?: boolean; enrich?: boolean } = {},
 ): Promise<LexiEntry | null> {
   const shouldPersist = options.persist !== false;
+  const shouldEnrich = options.enrich !== false;
   const normalizedTerm = term.trim().toLowerCase();
   if (!normalizedTerm) {
     return null;
@@ -281,18 +356,26 @@ export async function fetchDictionaryEntry(
 
   const cached = await db.dictionaryCache.get(normalizedTerm);
   if (cached) {
-    const entry = await enrichDictionaryEntry(cached.entry, signal);
+    const entry = shouldEnrich
+      ? await enrichDictionaryEntry(cached.entry, signal)
+      : cached.entry;
+    let resolvedEntry = entry;
     if (shouldPersist) {
       await upsertLexiEntries([entry]);
+      const [canonicalEntry] = await groupOnlineWordEntries([entry]);
+      resolvedEntry = canonicalEntry ?? entry;
     }
-    if (shouldPersist && entry !== cached.entry) {
+    if (
+      shouldPersist &&
+      (entry !== cached.entry || resolvedEntry.id !== cached.entry.id)
+    ) {
       await db.dictionaryCache.put({
         ...cached,
-        entry,
+        entry: resolvedEntry,
         cachedAt: Date.now(),
       });
     }
-    return entry;
+    return resolvedEntry;
   }
 
   const bundled = await db.entries.where("term").equals(normalizedTerm).first();
@@ -359,26 +442,109 @@ export async function fetchDictionaryEntry(
     source: "api",
   };
 
+  const enrichedEntry = shouldEnrich
+    ? await enrichDictionaryEntry(entry, signal)
+    : entry;
   if (shouldPersist) {
-    await upsertLexiEntries([entry]);
+    const [persistedEntry] = await groupOnlineWordEntries([enrichedEntry]);
+    if (!persistedEntry) {
+      return null;
+    }
+    await upsertLexiEntries([persistedEntry]);
+    const [canonicalEntry] = await groupOnlineWordEntries([persistedEntry]);
+    const finalEntry = canonicalEntry ?? persistedEntry;
     await db.dictionaryCache.put({
       term: normalizedTerm,
-      entry,
+      entry: finalEntry,
       cachedAt: Date.now(),
     });
-  }
-
-  const enrichedEntry = await enrichDictionaryEntry(entry, signal);
-  if (shouldPersist && enrichedEntry !== entry) {
-    await upsertLexiEntries([enrichedEntry]);
-    await db.dictionaryCache.put({
-      term: normalizedTerm,
-      entry: enrichedEntry,
-      cachedAt: Date.now(),
-    });
+    return finalEntry;
   }
 
   return enrichedEntry;
+}
+
+export async function discoverWordFamily(
+  entry: LexiEntry,
+  signal?: AbortSignal,
+): Promise<LexiEntry> {
+  if (entry.type !== "word") {
+    return { ...entry, familyFetched: true };
+  }
+
+  const storedEntry = await db.entries.get(entry.id);
+  const matchingEntries = storedEntry?.type === "word"
+    ? [storedEntry]
+    : await db.entries
+        .where("type")
+        .equals("word")
+        .filter((candidate) => wordStemsMatch(candidate.term, entry.term))
+        .toArray();
+  const canonical =
+    matchingEntries.sort(
+      (left, right) =>
+        left.term.length - right.term.length ||
+        left.term.localeCompare(right.term),
+    )[0] ?? entry;
+  const stem = getWordStem(canonical.term);
+  let discoveredEntry: LexiEntry = {
+    ...canonical,
+    familyFetched: true,
+  };
+  if (stem.length < 4) {
+    return discoveredEntry;
+  }
+
+  const results = await fetchDatamuseResults(
+    `https://api.datamuse.com/words?sp=${encodeURIComponent(stem)}*&max=15`,
+    signal,
+  );
+  const knownTerms = new Set(
+    [
+      canonical.term,
+      ...(canonical.aliases ?? []),
+      ...(canonical.forms ?? []).map((form) => form.term),
+    ].map((term) => term.trim().toLowerCase()),
+  );
+  const candidateTerms = new Set(knownTerms);
+  const candidates = results
+    .filter((result) => /^[a-z]+$/i.test(result.word))
+    .filter((result) => wordStemsMatch(canonical.term, result.word))
+    .filter((result) => {
+      const normalized = result.word.toLowerCase();
+      if (candidateTerms.has(normalized)) {
+        return false;
+      }
+      candidateTerms.add(normalized);
+      return true;
+    })
+    .sort((left, right) => (right.score ?? 0) - (left.score ?? 0))
+    .slice(0, 6);
+  const fetchedEntries = await Promise.allSettled(
+    candidates.map((candidate) =>
+      fetchDictionaryEntry(candidate.word, signal, {
+        persist: false,
+        enrich: false,
+      }),
+    ),
+  );
+
+  fetchedEntries.forEach((result, index) => {
+    const candidate = candidates[index];
+    if (
+      result.status !== "fulfilled" ||
+      !result.value ||
+      result.value.type !== "word" ||
+      !candidate ||
+      result.value.term.trim().toLowerCase() !== candidate.word.toLowerCase() ||
+      !wordStemsMatch(canonical.term, result.value.term)
+    ) {
+      return;
+    }
+    discoveredEntry = mergeWordForm(discoveredEntry, result.value);
+  });
+
+  return discoveredEntry;
 }
 
 export async function cacheDictionaryEntries(
@@ -387,11 +553,32 @@ export async function cacheDictionaryEntries(
   if (entries.length === 0) {
     return;
   }
-  await db.dictionaryCache.bulkPut(
-    entries.map((entry) => ({
-      term: entry.term.trim().toLowerCase(),
-      entry,
-      cachedAt: Date.now(),
-    })),
+  const cachedEntries = await Promise.all(
+    entries.map(async (entry) => {
+      const normalizedTerm = entry.term.trim().toLowerCase();
+      const storedEntry =
+        (await db.entries.get(entry.id)) ??
+        (entry.type === "word"
+          ? (
+              await db.entries
+                .where("type")
+                .equals("word")
+                .filter((candidate) =>
+                  wordStemsMatch(candidate.term, entry.term),
+                )
+                .toArray()
+            ).sort(
+              (left, right) =>
+                left.term.length - right.term.length ||
+                left.term.localeCompare(right.term),
+            )[0]
+          : undefined);
+      return {
+        term: normalizedTerm,
+        entry: storedEntry ?? entry,
+        cachedAt: Date.now(),
+      };
+    }),
   );
+  await db.dictionaryCache.bulkPut(cachedEntries);
 }

@@ -20,7 +20,15 @@ export async function searchLexiScroll(query: string): Promise<SearchSuggestion[
   }
 
   const local = await db.entries
-    .filter((entry) => entry.term.toLowerCase().includes(normalized))
+    .filter(
+      (entry) =>
+        entry.term.toLowerCase().includes(normalized) ||
+        Boolean(
+          entry.aliases?.some((alias) =>
+            alias.toLowerCase().includes(normalized),
+          ),
+        ),
+    )
     .limit(10)
     .toArray();
 
@@ -39,8 +47,14 @@ export async function searchLexiScroll(query: string): Promise<SearchSuggestion[
   const suggestions = new Map<string, SearchSuggestion>();
 
   for (const entry of local) {
-    suggestions.set(entry.term.toLowerCase(), {
-      term: entry.term,
+    const aliasMatch = entry.aliases?.find((alias) =>
+      alias.toLowerCase().includes(normalized),
+    );
+    const matchedTerm = entry.term.toLowerCase().includes(normalized)
+      ? entry.term
+      : aliasMatch ?? entry.term;
+    suggestions.set(matchedTerm.toLowerCase(), {
+      term: matchedTerm,
       type: entry.type,
       localEntry: entry,
       status: "cached",
@@ -75,11 +89,6 @@ export async function searchLexiScroll(query: string): Promise<SearchSuggestion[
       }
     }),
   );
-
-  await db.searchHistory.put({
-    term: normalized,
-    openedAt: Date.now(),
-  });
 
   return suggestionsList.slice(0, 12);
 }

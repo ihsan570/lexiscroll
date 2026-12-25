@@ -26,6 +26,7 @@ import {
   cacheDictionaryEntries,
   fetchDictionaryEntry,
   getDictionaryTermPrefix,
+  groupOnlineWordEntries,
   normalizeDictionaryTerm,
 } from "../services/dictionaryApi";
 import {
@@ -259,7 +260,7 @@ async function fetchOnlineFeedEntries(
     );
   }
 
-  return fetchedEntries.slice(0, FEED_BATCH_SIZE);
+  return groupOnlineWordEntries(fetchedEntries.slice(0, FEED_BATCH_SIZE));
 }
 
 const scopes: Array<{ id: FeedScope; label: string }> = [
@@ -1135,9 +1136,21 @@ export default function FeedView({
                   onClick={() => openProfile(entry.id)}
                   aria-label={`Open ${entry.term} profile`}
                 >
-                  {entry.partOfSpeech && (
-                    <span className="feed-card__part-of-speech">
-                      {entry.partOfSpeech}
+                  {(entry.partOfSpeech ||
+                    (entry.type === "word" && entry.forms?.length)) && (
+                    <span className="feed-card__word-meta">
+                      {entry.partOfSpeech && (
+                        <span className="feed-card__part-of-speech">
+                          {entry.partOfSpeech}
+                        </span>
+                      )}
+                      {entry.type === "word" &&
+                        entry.forms &&
+                        entry.forms.length > 0 && (
+                        <span className="feed-card__forms-count">
+                          +{entry.forms.length} forms
+                        </span>
+                      )}
                     </span>
                   )}
                   <span className="feed-card__term">{entry.term}</span>

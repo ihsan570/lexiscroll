@@ -52,6 +52,11 @@ const tabCopy: Record<AppTab, { heading: string; description: string }> = {
 };
 const appTabs: AppTab[] = ["feed", "quiz", "explore", "library", "stats"];
 
+interface ProfileRoute {
+  entryId: string;
+  formTerm?: string;
+}
+
 async function loadEntriesByRank(): Promise<LexiEntry[]> {
   const loadedEntries = await db.entries.toArray();
   return loadedEntries.sort(
@@ -97,7 +102,7 @@ function TabPanel({
 
 function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("feed");
-  const [profileStack, setProfileStack] = useState<string[]>([]);
+  const [profileStack, setProfileStack] = useState<ProfileRoute[]>([]);
   const activeTabRef = useRef(activeTab);
   const profileStackRef = useRef(profileStack);
   const backActionsRef = useRef(
@@ -195,8 +200,8 @@ function App() {
     setProfileStack([]);
     setActiveTab(tab);
   }, []);
-  const openProfile = useCallback((entryId: string) => {
-    setProfileStack((current) => [...current, entryId]);
+  const openProfile = useCallback((entryId: string, formTerm?: string) => {
+    setProfileStack((current) => [...current, { entryId, formTerm }]);
   }, []);
   const closeProfile = useCallback(() => {
     setProfileStack((current) => current.slice(0, -1));
@@ -270,7 +275,8 @@ function App() {
     };
   }, [closeProfile, navigateToTab]);
 
-  const profileId = profileStack[profileStack.length - 1] ?? null;
+  const profileRoute = profileStack[profileStack.length - 1] ?? null;
+  const profileId = profileRoute?.entryId ?? null;
   const navigation = useMemo(
     () => ({
       activeTab,
@@ -326,7 +332,11 @@ function App() {
               ))
             )}
             {profileId !== null && (
-              <WordProfile id={profileId} onBack={closeProfile} />
+              <WordProfile
+                id={profileId}
+                initialFormTerm={profileRoute?.formTerm}
+                onBack={closeProfile}
+              />
             )}
           </main>
           {dataReady && profileId === null && <BottomNav />}

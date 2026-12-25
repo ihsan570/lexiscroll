@@ -5,7 +5,7 @@ export type AppTab = "feed" | "quiz" | "explore" | "library" | "stats";
 export interface AppNavigation {
   activeTab: AppTab;
   navigateToTab: (tab: AppTab) => void;
-  openProfile: (entryId: string) => void;
+  openProfile: (entryId: string, formTerm?: string) => void;
   closeProfile: () => void;
   registerBackAction: (
     id: string,

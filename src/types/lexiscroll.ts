@@ -10,6 +10,15 @@ export interface WordMeaning {
   definitions: WordDefinition[];
 }
 
+export interface WordForm {
+  term: string;
+  partOfSpeech: string;
+  phonetic?: string;
+  definition: string;
+  example?: string;
+  synonyms?: string[];
+}
+
 export type LexiEntryType = "word" | "idiom" | "phrasal_verb";
 export type LexiEntrySource = "bundled" | "api" | "custom";
 
@@ -24,6 +33,9 @@ export interface LexiEntry {
   examples: string[];
   tags: string[];
   related?: string[];
+  forms?: WordForm[];
+  aliases?: string[];
+  familyFetched?: boolean;
   frequencyRank?: number;
   source: LexiEntrySource;
   nuance?: "Separable" | "Inseparable" | "Literal" | "Figurative";

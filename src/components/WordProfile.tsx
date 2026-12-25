@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -9,19 +9,23 @@ import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
 import {
   db,
+  mergeWordFamilyEntries,
   toggleLexiCardSaved,
   toggleLexiCardMastered,
 } from "../db/database";
 import {
+  discoverWordFamily,
   enrichDictionaryEntry,
   fetchDictionaryEntry,
 } from "../services/dictionaryApi";
 import { speakText } from "../services/tts";
 import type { LexiEntry } from "../types/lexiscroll";
+import { wordStemsMatch } from "../utils/wordForms";
 import YouGlishWidget from "./YouGlishWidget";
 
 interface WordProfileProps {
   id: string;
+  initialFormTerm?: string;
   onBack: () => void;
 }
 
@@ -61,7 +65,11 @@ function getNextReview(card: ReturnType<typeof useAppData>["cards"][number] | un
   return `in ${Math.ceil(hours / 24)} days`;
 }
 
-export default function WordProfile({ id, onBack }: WordProfileProps) {
+export default function WordProfile({
+  id,
+  initialFormTerm,
+  onBack,
+}: WordProfileProps) {
   const { entries, cards, refreshData, upsertEntries } = useAppData();
   const { openProfile } = useAppNavigation();
   const lookupTerm = getLookupTerm(id);
@@ -87,11 +95,21 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
   const entryId = entry?.id ?? id;
   const card = cards.find((item) => item.entryId === entryId);
   const [activeTab, setActiveTab] = useState<ProfileTab>("overview");
+  const [formSelection, setFormSelection] = useState<{
+    entryId: string;
+    routeFormTerm?: string;
+    selectedTerm: string;
+  } | null>(null);
   const [noteState, setNoteState] = useState<{ id: string; text: string } | null>(
     null,
   );
   const [noteSaved, setNoteSaved] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [findingFormsForTerm, setFindingFormsForTerm] = useState<string | null>(
+    null,
+  );
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const familyDiscoveryStarted = useRef(new Set<string>());
 
   useEffect(() => {
     let active = true;
@@ -108,13 +126,21 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
             .equalsIgnoreCase(lookupTerm.toLowerCase())
             .first());
         if (stored) {
+          const mergeResult =
+            stored.type === "word"
+              ? await mergeWordFamilyEntries(stored.id)
+              : { entry: stored, changed: false };
+          const profileEntry = mergeResult.entry ?? stored;
           if (active) {
             setProfileLoad({
               id,
-              entry: stored,
+              entry: profileEntry,
               loading: true,
               notFound: false,
             });
+          }
+          if (mergeResult.changed) {
+            await refreshData();
           }
           return;
         }
@@ -168,6 +194,124 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
       controller.abort();
     };
   }, [id, lookupTerm, refreshData]);
+
+  useEffect(() => {
+    const updateOnlineStatus = () => setIsOnline(navigator.onLine);
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
+    return () => {
+      window.removeEventListener("online", updateOnlineStatus);
+      window.removeEventListener("offline", updateOnlineStatus);
+    };
+  }, []);
+
+  useEffect(() => {
+    const currentEntry = entry;
+    if (
+      profileLoad.id !== id ||
+      profileLoad.loading ||
+      !currentEntry ||
+      currentEntry.type !== "word" ||
+      currentEntry.familyFetched ||
+      !isOnline ||
+      familyDiscoveryStarted.current.has(currentEntry.id)
+    ) {
+      return;
+    }
+
+    const entryId = currentEntry.id;
+    familyDiscoveryStarted.current.add(entryId);
+    setFindingFormsForTerm(currentEntry.term);
+    const markedEntry = { ...currentEntry, familyFetched: true };
+    const persistFamilyEntry = async (familyEntry: LexiEntry) => {
+      await upsertEntries([familyEntry]);
+      if (familyEntry.source !== "api") {
+        return;
+      }
+      try {
+        const cachedTerms = [
+          familyEntry.term,
+          ...(familyEntry.aliases ?? []),
+          ...(familyEntry.forms ?? []).map((form) => form.term),
+        ].map((term) => term.trim().toLowerCase());
+        const cachedRecords = await Promise.all(
+          [...new Set(cachedTerms)].map((term) => db.dictionaryCache.get(term)),
+        );
+        const cachedAt = Date.now();
+        const updatedRecords = cachedRecords.flatMap((record) =>
+          record
+            ? [{ ...record, entry: familyEntry, cachedAt }]
+            : [],
+        );
+        const canonicalTerm = familyEntry.term.trim().toLowerCase();
+        if (!updatedRecords.some((record) => record.term === canonicalTerm)) {
+          updatedRecords.push({
+            term: canonicalTerm,
+            entry: familyEntry,
+            cachedAt,
+          });
+        }
+        await db.dictionaryCache.bulkPut(updatedRecords);
+      } catch (error) {
+        console.error(
+          `Could not update the cached word "${familyEntry.term}".`,
+          error,
+        );
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : "Could not update the cached word.",
+        );
+      }
+    };
+
+    void (async () => {
+      try {
+        await persistFamilyEntry(markedEntry);
+      } catch (error) {
+        console.error(
+          `Could not mark word-family discovery for "${currentEntry.term}".`,
+          error,
+        );
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : "Could not prepare word-family discovery.",
+        );
+        setFindingFormsForTerm((term) =>
+          term === currentEntry.term ? null : term,
+        );
+        return;
+      }
+
+      try {
+        const discoveredEntry = await discoverWordFamily(markedEntry);
+        await persistFamilyEntry(discoveredEntry);
+      } catch (error) {
+        console.error(
+          `Could not discover word forms for "${currentEntry.term}".`,
+          error,
+        );
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : "Could not discover related word forms.",
+        );
+      } finally {
+        setFindingFormsForTerm((term) =>
+          term === currentEntry.term ? null : term,
+        );
+      }
+    })();
+  }, [
+    entry,
+    familyDiscoveryStarted,
+    id,
+    isOnline,
+    profileLoad.id,
+    profileLoad.loading,
+    upsertEntries,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -278,11 +422,40 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
     : card?.saved || card?.reviewCount
       ? "Learning"
       : "New";
+  const selectedRouteFormTerm =
+    initialFormTerm ?? (entry.id !== id ? lookupTerm : undefined);
+  const requestedFormTerm =
+    formSelection?.entryId === entry.id &&
+    formSelection.routeFormTerm === selectedRouteFormTerm
+      ? formSelection.selectedTerm
+      : selectedRouteFormTerm;
+  const activeForm = entry.forms?.find(
+    (form) =>
+      form.term.trim().toLowerCase() ===
+      requestedFormTerm?.trim().toLowerCase(),
+  );
+  const selectedFormTerm = activeForm?.term ?? entry.term;
+  const displayTerm = activeForm?.term ?? entry.term;
+  const displayPhonetic = activeForm
+    ? activeForm.phonetic
+    : entry.phonetic;
+  const displayPartOfSpeech = activeForm
+    ? activeForm.partOfSpeech
+    : entry.partOfSpeech;
+  const displayDefinition = activeForm?.definition ?? entry.definition;
+  const displayExample = activeForm ? activeForm.example : entry.examples[0];
+  const isFindingForms = Boolean(
+    findingFormsForTerm &&
+      wordStemsMatch(findingFormsForTerm, entry.term),
+  );
   const synonyms = [
     ...new Set(
-      entry.meanings.flatMap((meaning) =>
-        meaning.definitions.flatMap((definition) => definition.synonyms ?? []),
-      ),
+      activeForm?.synonyms ??
+        entry.meanings.flatMap((meaning) =>
+          meaning.definitions.flatMap(
+            (definition) => definition.synonyms ?? [],
+          ),
+        ),
     ),
   ];
 
@@ -381,15 +554,23 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
           </div>
           <div className="profile-title-row">
             <div>
-              <h1>{entry.term}</h1>
-              {entry.phonetic && <p className="phonetic">{entry.phonetic}</p>}
+              <h1>{displayTerm}</h1>
+              {displayPhonetic && (
+                <p className="phonetic">{displayPhonetic}</p>
+              )}
             </div>
             <span className={`profile-status profile-status--${status.toLowerCase()}`}>
               {status}
             </span>
           </div>
-          {entry.partOfSpeech && (
-            <p className="part-of-speech">{entry.partOfSpeech}</p>
+          {displayPartOfSpeech && (
+            <p className="part-of-speech">{displayPartOfSpeech}</p>
+          )}
+          {entry.type === "word" && entry.forms && entry.forms.length > 0 && (
+            <div className="profile-word-description">
+              <p>{displayDefinition}</p>
+              {displayExample && <p>“{displayExample}”</p>}
+            </div>
           )}
 
           <div className="profile-actions">
@@ -415,7 +596,7 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
             </button>
             <button
               type="button"
-              onClick={() => void playPronunciation(entry.term)}
+              onClick={() => void playPronunciation(displayTerm)}
             >
               <Volume2 size={17} />
               Listen
@@ -448,6 +629,44 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
           </div>
         </div>
 
+        {entry.type === "word" &&
+          ((entry.forms?.length ?? 0) > 0 || isFindingForms) && (
+            <div className="profile-form-tabs">
+              <div
+                className="profile-form-tabs__list"
+                role="tablist"
+                aria-label="Word forms"
+              >
+                {[entry.term, ...(entry.forms ?? []).map((form) => form.term)].map(
+                  (term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      role="tab"
+                      aria-selected={selectedFormTerm === term}
+                      className={selectedFormTerm === term ? "is-active" : ""}
+                      onClick={() =>
+                        setFormSelection({
+                          entryId: entry.id,
+                          routeFormTerm: selectedRouteFormTerm,
+                          selectedTerm: term,
+                        })
+                      }
+                    >
+                      {term}
+                    </button>
+                  ),
+                )}
+              </div>
+              {isFindingForms && (
+                <span className="profile-family-loading" role="status">
+                  <span className="loading-dot" />
+                  Finding forms...
+                </span>
+              )}
+            </div>
+          )}
+
         <div className="profile-tabs" role="tablist" aria-label="Word profile sections">
           {(["overview", "clips", "related"] as const).map((tab) => (
             <button
@@ -467,41 +686,77 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
           <div className="profile-tab-content">
             <section className="profile-section">
               <h2>Overview</h2>
-              {entry.meanings.map((meaning, index) => (
-                <section
-                  className="meaning-block"
-                  key={`${meaning.partOfSpeech}-${index}`}
-                >
+              {activeForm ? (
+                <section className="meaning-block">
                   <div className="meaning-heading">
                     <div>
-                      <h3>{meaning.partOfSpeech}</h3>
-                      {meaning.phonetic && (
-                        <span className="meaning-phonetic">{meaning.phonetic}</span>
+                      <h3>{activeForm.partOfSpeech}</h3>
+                      {activeForm.phonetic && (
+                        <span className="meaning-phonetic">
+                          {activeForm.phonetic}
+                        </span>
                       )}
                     </div>
                     <button
                       type="button"
                       className="meaning-listen"
-                      onClick={() => void playPronunciation(entry.term)}
-                      aria-label={`Listen to ${meaning.partOfSpeech} ${entry.term}`}
+                      onClick={() => void playPronunciation(displayTerm)}
+                      aria-label={`Listen to ${activeForm.partOfSpeech} ${displayTerm}`}
                     >
                       <Volume2 size={16} />
                       Listen
                     </button>
                   </div>
-                  {meaning.definitions.map((definition, definitionIndex) => (
-                    <div
-                      className="definition-block"
-                      key={`${definition.definition}-${definitionIndex}`}
-                    >
-                      <p>{definition.definition}</p>
-                      {definition.example && (
-                        <p className="profile-example">“{definition.example}”</p>
-                      )}
-                    </div>
-                  ))}
+                  <div className="definition-block">
+                    <p>{activeForm.definition}</p>
+                    {activeForm.example && (
+                      <p className="profile-example">
+                        “{activeForm.example}”
+                      </p>
+                    )}
+                  </div>
                 </section>
-              ))}
+              ) : (
+                entry.meanings.map((meaning, index) => (
+                  <section
+                    className="meaning-block"
+                    key={`${meaning.partOfSpeech}-${index}`}
+                  >
+                    <div className="meaning-heading">
+                      <div>
+                        <h3>{meaning.partOfSpeech}</h3>
+                        {meaning.phonetic && (
+                          <span className="meaning-phonetic">
+                            {meaning.phonetic}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="meaning-listen"
+                        onClick={() => void playPronunciation(entry.term)}
+                        aria-label={`Listen to ${meaning.partOfSpeech} ${entry.term}`}
+                      >
+                        <Volume2 size={16} />
+                        Listen
+                      </button>
+                    </div>
+                    {meaning.definitions.map((definition, definitionIndex) => (
+                      <div
+                        className="definition-block"
+                        key={`${definition.definition}-${definitionIndex}`}
+                      >
+                        <p>{definition.definition}</p>
+                        {definition.example && (
+                          <p className="profile-example">
+                            “{definition.example}”
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </section>
+                ))
+              )}
             </section>
             <section className="profile-section">
               <h2>Personal note</h2>
@@ -539,7 +794,7 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
         {activeTab === "clips" && (
           <section className="profile-clips">
             <h2>Real examples</h2>
-            <YouGlishWidget term={entry.term} />
+            <YouGlishWidget term={displayTerm} />
           </section>
         )}
 

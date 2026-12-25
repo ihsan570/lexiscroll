@@ -15,6 +15,7 @@ import type {
   SearchHistoryItem,
   TtsPreferences,
   WordMeaning,
+  WordForm,
 } from "../types/lexiscroll";
 
 const defaultMix: FeedMixRatios = { new: 60, due: 30, refresh: 10 };
@@ -86,6 +87,18 @@ function isMeaning(value: unknown): value is WordMeaning {
   );
 }
 
+function isWordForm(value: unknown): value is WordForm {
+  return (
+    isRecord(value) &&
+    typeof value.term === "string" &&
+    typeof value.partOfSpeech === "string" &&
+    typeof value.definition === "string" &&
+    (value.phonetic === undefined || typeof value.phonetic === "string") &&
+    (value.example === undefined || typeof value.example === "string") &&
+    (value.synonyms === undefined || isStringArray(value.synonyms))
+  );
+}
+
 function isEntry(value: unknown): value is LexiEntry {
   return (
     isRecord(value) &&
@@ -102,7 +115,12 @@ function isEntry(value: unknown): value is LexiEntry {
     (value.source === "bundled" ||
       value.source === "api" ||
       value.source === "custom") &&
-    (value.related === undefined || isStringArray(value.related))
+    (value.related === undefined || isStringArray(value.related)) &&
+    (value.forms === undefined ||
+      (Array.isArray(value.forms) && value.forms.every(isWordForm))) &&
+    (value.aliases === undefined || isStringArray(value.aliases)) &&
+    (value.familyFetched === undefined ||
+      typeof value.familyFetched === "boolean")
   );
 }
 

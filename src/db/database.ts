@@ -9,6 +9,11 @@ import type {
   PersonalNote,
   SearchHistoryItem,
 } from "../types/lexiscroll";
+import {
+  getWordStem,
+  mergeWordForm,
+  wordStemsMatch,
+} from "../utils/wordForms";
 
 export class LexiScrollDatabase extends Dexie {
   entries!: Table<LexiEntry, string>;
@@ -55,11 +60,137 @@ async function getOrCreateLexiCard(entryId: string): Promise<LexiCard> {
   return card;
 }
 
+export interface WordFamilyMergeResult {
+  entry?: LexiEntry;
+  changed: boolean;
+}
+
+async function mergeWordFamilyEntriesInTransaction(
+  entryId: string,
+  fallbackEntry?: LexiEntry,
+): Promise<WordFamilyMergeResult> {
+  const storedRequest = await db.entries.get(entryId);
+  const requested = storedRequest ?? fallbackEntry;
+  if (!requested || requested.type !== "word" || !getWordStem(requested.term)) {
+    return { entry: requested, changed: false };
+  }
+
+  const family = (await db.entries.where("type").equals("word").toArray())
+    .filter((entry) => wordStemsMatch(entry.term, requested.term));
+  if (!storedRequest && family.length === 1) {
+    return { entry: family[0], changed: false };
+  }
+  if (family.length < 2) {
+    return { entry: requested, changed: false };
+  }
+
+  const [canonical, ...duplicates] = family.sort(
+    (left, right) =>
+      left.term.length - right.term.length ||
+      (right.forms?.length ?? 0) - (left.forms?.length ?? 0) ||
+      (left.frequencyRank ?? Number.POSITIVE_INFINITY) -
+        (right.frequencyRank ?? Number.POSITIVE_INFINITY) ||
+      left.term.localeCompare(right.term),
+  );
+  if (!canonical) {
+    return { entry: requested, changed: false };
+  }
+
+  const mergedEntry = duplicates.reduce(
+    (current, duplicate) => mergeWordForm(current, duplicate),
+    canonical,
+  );
+  await db.entries.put(mergedEntry);
+
+  const familyIds = family.map((entry) => entry.id);
+  const familyCards = (await db.cards.bulkGet(familyIds)).filter(
+    (card): card is LexiCard => card !== undefined,
+  );
+  const cardWithMostProgress = [...familyCards].sort(
+    (left, right) =>
+      right.reviewCount - left.reviewCount ||
+      right.updatedAt - left.updatedAt,
+  )[0];
+  const baseCard =
+    cardWithMostProgress ?? (await getOrCreateLexiCard(canonical.id));
+  const saved = familyCards.some((card) => card.saved);
+  const mastered = familyCards.some((card) => card.mastered);
+  await db.cards.put({
+    ...baseCard,
+    entryId: canonical.id,
+    saved,
+    mastered,
+    reviewCount: Math.max(0, ...familyCards.map((card) => card.reviewCount)),
+    updatedAt: Math.max(Date.now(), ...familyCards.map((card) => card.updatedAt)),
+  });
+
+  const duplicateIds = duplicates.map((entry) => entry.id);
+  const notes = (await db.personalNotes.bulkGet(familyIds)).filter(
+    (note): note is NonNullable<typeof note> => note !== undefined,
+  );
+  const latestNote = [...notes].sort(
+    (left, right) => right.updatedAt - left.updatedAt,
+  )[0];
+  if (latestNote) {
+    await db.personalNotes.put({ ...latestNote, entryId: canonical.id });
+  }
+
+  const caches = await db.dictionaryCache.toArray();
+  const familyIdSet = new Set(familyIds);
+  const relatedCaches = caches
+    .filter((cache) => familyIdSet.has(cache.entry.id))
+    .map((cache) => ({ ...cache, entry: mergedEntry }));
+  if (relatedCaches.length > 0) {
+    await db.dictionaryCache.bulkPut(relatedCaches);
+  }
+
+  await Promise.all([
+    db.entries.bulkDelete(duplicateIds),
+    db.cards.bulkDelete(duplicateIds),
+    db.personalNotes.bulkDelete(duplicateIds),
+  ]);
+  return { entry: mergedEntry, changed: true };
+}
+
+export async function mergeWordFamilyEntries(
+  entryId: string,
+): Promise<WordFamilyMergeResult> {
+  return db.transaction(
+    "rw",
+    db.entries,
+    db.cards,
+    db.dictionaryCache,
+    db.personalNotes,
+    () => mergeWordFamilyEntriesInTransaction(entryId),
+  );
+}
+
 export async function seedDatabase(): Promise<void> {
-  await db.entries.bulkPut(starterDeck as LexiEntry[]);
+  const starterEntries = starterDeck as LexiEntry[];
+  const existingEntries = await db.entries.bulkGet(
+    starterEntries.map((entry) => entry.id),
+  );
+  await db.entries.bulkPut(
+    starterEntries.map((entry, index) => {
+      const existing = existingEntries[index];
+      if (
+        entry.type !== "word" ||
+        existing?.type !== "word" ||
+        (!existing.forms && !existing.aliases && !existing.familyFetched)
+      ) {
+        return entry;
+      }
+      return {
+        ...entry,
+        ...(existing.forms ? { forms: existing.forms } : {}),
+        ...(existing.aliases ? { aliases: existing.aliases } : {}),
+        ...(existing.familyFetched ? { familyFetched: true } : {}),
+      };
+    }),
+  );
 
   const existingIds = new Set(await db.cards.toCollection().primaryKeys());
-  const seedCards: LexiCard[] = (starterDeck as LexiEntry[])
+  const seedCards: LexiCard[] = starterEntries
     .filter((entry) => !existingIds.has(entry.id))
     .map((entry) => createDefaultLexiCard(entry.id));
 
@@ -79,12 +210,27 @@ export async function ensureLexiCard(
 export async function upsertLexiEntries(
   entries: LexiEntry[],
 ): Promise<void> {
-  await db.transaction("rw", db.entries, db.cards, async () => {
-    for (const entry of entries) {
-      await db.entries.put(entry);
-      await getOrCreateLexiCard(entry.id);
-    }
-  });
+  await db.transaction(
+    "rw",
+    db.entries,
+    db.cards,
+    db.dictionaryCache,
+    db.personalNotes,
+    async () => {
+      for (const entry of entries) {
+        await db.entries.put(entry);
+        await getOrCreateLexiCard(entry.id);
+      }
+      const wordIds = new Set(
+        entries
+          .filter((entry) => entry.type === "word")
+          .map((entry) => entry.id),
+      );
+      for (const entryId of wordIds) {
+        await mergeWordFamilyEntriesInTransaction(entryId);
+      }
+    },
+  );
 }
 
 export async function gradeLexiCard(
@@ -116,39 +262,63 @@ export async function gradeLexiCard(
 export async function toggleLexiCardSaved(
   entry: LexiEntry,
 ): Promise<LexiCard> {
-  return db.transaction("rw", db.entries, db.cards, async () => {
-    await db.entries.put(entry);
-    const card = await getOrCreateLexiCard(entry.id);
-    const updated: LexiCard = {
-      ...card,
-      saved: !card.saved,
-      updatedAt: Date.now(),
-    };
-    await db.cards.put(updated);
-    return updated;
-  });
+  return db.transaction(
+    "rw",
+    db.entries,
+    db.cards,
+    db.dictionaryCache,
+    db.personalNotes,
+    async () => {
+      const result =
+        entry.type === "word"
+          ? await mergeWordFamilyEntriesInTransaction(entry.id, entry)
+          : { entry, changed: false };
+      const targetEntry = result.entry ?? entry;
+      await db.entries.put(targetEntry);
+      const card = await getOrCreateLexiCard(targetEntry.id);
+      const updated: LexiCard = {
+        ...card,
+        saved: !card.saved,
+        updatedAt: Date.now(),
+      };
+      await db.cards.put(updated);
+      return updated;
+    },
+  );
 }
 
 export async function toggleLexiCardMastered(
   entry: LexiEntry,
 ): Promise<LexiCard> {
-  return db.transaction("rw", db.entries, db.cards, async () => {
-    await db.entries.put(entry);
-    const card = await getOrCreateLexiCard(entry.id);
-    const wasMastered = card.mastered;
-    const updated: LexiCard = {
-      ...card,
-      mastered: !wasMastered,
-      ...(wasMastered
-        ? {
-            fsrsCard: createEmptyCard(new Date()) as Card,
-            reviewCount: 0,
-          }
-        : {}),
-      updatedAt: Date.now(),
-    };
-    await db.cards.put(updated);
-    return updated;
-  });
+  return db.transaction(
+    "rw",
+    db.entries,
+    db.cards,
+    db.dictionaryCache,
+    db.personalNotes,
+    async () => {
+      const result =
+        entry.type === "word"
+          ? await mergeWordFamilyEntriesInTransaction(entry.id, entry)
+          : { entry, changed: false };
+      const targetEntry = result.entry ?? entry;
+      await db.entries.put(targetEntry);
+      const card = await getOrCreateLexiCard(targetEntry.id);
+      const wasMastered = card.mastered;
+      const updated: LexiCard = {
+        ...card,
+        mastered: !wasMastered,
+        ...(wasMastered
+          ? {
+              fsrsCard: createEmptyCard(new Date()) as Card,
+              reviewCount: 0,
+            }
+          : {}),
+        updatedAt: Date.now(),
+      };
+      await db.cards.put(updated);
+      return updated;
+    },
+  );
 }
 
