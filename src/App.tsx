@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import BottomNav from "./components/BottomNav";
@@ -10,7 +11,7 @@ import {
   type AppTab,
 } from "./components/NavigationContext";
 import { AppDataContext } from "./components/AppDataContext";
-import FeedView from "./components/FeedView";
+import FeedView, { type FeedPersistentState } from "./components/FeedView";
 import ExploreView from "./components/ExploreView";
 import LibraryView from "./components/LibraryView";
 import QuizView from "./components/QuizView";
@@ -57,10 +58,29 @@ async function loadEntriesByRank(): Promise<LexiEntry[]> {
   );
 }
 
-function TabPanel({ tab }: { tab: AppTab }) {
+interface TabPanelProps {
+  tab: AppTab;
+  forYouState: FeedPersistentState | null;
+  onForYouStateChange: (
+    state: FeedPersistentState,
+    persistImmediately?: boolean,
+  ) => void;
+}
+
+function TabPanel({
+  tab,
+  forYouState,
+  onForYouStateChange,
+}: TabPanelProps) {
   switch (tab) {
     case "feed":
-      return <FeedView filter={{ scope: "for-you" }} />;
+      return (
+        <FeedView
+          filter={{ scope: "for-you" }}
+          persistedForYouState={forYouState}
+          onForYouStateChange={onForYouStateChange}
+        />
+      );
     case "quiz":
       return <QuizView />;
     case "explore":
@@ -81,6 +101,9 @@ function App() {
   const [dataNow, setDataNow] = useState(0);
   const [dataReady, setDataReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [forYouFeedState, setForYouFeedState] =
+    useState<FeedPersistentState | null>(null);
+  const forYouFeedStateRef = useRef<FeedPersistentState | null>(null);
 
   const refreshData = useCallback(async () => {
     await seedDatabase();
@@ -102,6 +125,24 @@ function App() {
       await refreshData();
     },
     [refreshData],
+  );
+  const persistForYouState = useCallback(
+    (state: FeedPersistentState, persistImmediately = false) => {
+      forYouFeedStateRef.current = state;
+      setForYouFeedState((current) => {
+        if (
+          !persistImmediately &&
+          current?.session === state.session &&
+          current.activeIndex === state.activeIndex &&
+          current.type === state.type &&
+          current.generation === state.generation
+        ) {
+          return current;
+        }
+        return state;
+      });
+    },
+    [],
   );
 
   useEffect(() => {
@@ -138,6 +179,7 @@ function App() {
   }, [refreshData]);
 
   const navigateToTab = useCallback((tab: AppTab) => {
+    setForYouFeedState(forYouFeedStateRef.current);
     setProfileStack([]);
     setActiveTab(tab);
   }, []);
@@ -189,7 +231,11 @@ function App() {
                   aria-label={tabCopy[tab].heading}
                   hidden={profileId !== null || tab !== activeTab}
                 >
-                  <TabPanel tab={tab} />
+                  <TabPanel
+                    tab={tab}
+                    forYouState={forYouFeedState}
+                    onForYouStateChange={persistForYouState}
+                  />
                 </div>
               ))
             )}

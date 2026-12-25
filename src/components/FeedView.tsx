@@ -7,7 +7,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useAppNavigation } from "./NavigationContext";
+import { useAppNavigation, type AppTab } from "./NavigationContext";
 import { useAppData } from "./AppDataContext";
 import YouGlishSheet from "./YouGlishSheet";
 import {
@@ -34,23 +34,36 @@ export interface FeedViewFilter {
 interface FeedViewProps {
   filter?: FeedViewFilter;
   onBack?: () => void;
+  persistedForYouState?: FeedPersistentState | null;
+  onForYouStateChange?: (
+    state: FeedPersistentState,
+    persistImmediately?: boolean,
+  ) => void;
 }
 
 type FeedScope = NonNullable<FeedViewFilter["scope"]>;
-type FeedType = "all" | LexiEntryType;
+export type FeedType = "all" | LexiEntryType;
 
-interface FeedQueueItem {
+export interface FeedQueueItem {
   entry: LexiEntry;
   key: string;
   absoluteIndex: number;
 }
 
-interface FeedSession {
+export interface FeedSession {
   key: string;
   snapshot: FeedQueueItem[];
   appended: FeedQueueItem[];
   totalLoaded: number;
   canAppend: boolean;
+}
+
+export interface FeedPersistentState {
+  type: FeedType;
+  generation: number;
+  session: FeedSession;
+  activeIndex: number;
+  forYouScrollTop: number;
 }
 
 interface DatamuseWord {
@@ -65,9 +78,11 @@ const ONLINE_LOOKUP_CONCURRENCY = 5;
 async function fetchOnlineFeedEntries(
   topic: string,
   queuedTerms: ReadonlySet<string>,
+  signal: AbortSignal,
 ): Promise<LexiEntry[]> {
   const response = await fetch(
     `https://api.datamuse.com/words?ml=${encodeURIComponent(topic)}&max=20`,
+    { signal },
   );
   if (!response.ok) {
     throw new Error(`Datamuse lookup failed with HTTP ${response.status}.`);
@@ -114,7 +129,7 @@ async function fetchOnlineFeedEntries(
     const results = await Promise.all(
       terms.map(async (term) => {
         try {
-          return await fetchDictionaryEntry(term);
+          return await fetchDictionaryEntry(term, signal);
         } catch (error) {
           console.error(`Could not fetch the definition for "${term}".`, error);
           return null;
@@ -178,19 +193,47 @@ function getFeedMix(value: unknown): FeedMixRatios {
   return { new: 60, due: 30, refresh: 10 };
 }
 
-export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
-  const { openProfile, navigateToTab } = useAppNavigation();
+export default function FeedView({
+  filter = {},
+  onBack,
+  persistedForYouState,
+  onForYouStateChange,
+}: FeedViewProps) {
+  const { activeTab, openProfile, navigateToTab } = useAppNavigation();
   const { entries, cards, settings, refreshData, upsertEntries } = useAppData();
+  const savedFeedState =
+    onBack || filter.initialEntryId ? null : persistedForYouState;
   const [scope, setScope] = useState<FeedScope>(
-    isFeedScope(filter.scope) ? filter.scope : "for-you",
+    savedFeedState
+      ? "for-you"
+      : isFeedScope(filter.scope)
+        ? filter.scope
+        : "for-you",
   );
-  const [type, setType] = useState<FeedType>(filter.type ?? "all");
-  const [generation, setGeneration] = useState(0);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [type, setType] = useState<FeedType>(
+    savedFeedState?.type ?? filter.type ?? "all",
+  );
+  const [generation, setGeneration] = useState(
+    savedFeedState?.generation ?? 0,
+  );
+  const [activeIndex, setActiveIndex] = useState(
+    savedFeedState?.activeIndex ?? 0,
+  );
   const [clipTerm, setClipTerm] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [appendError, setAppendError] = useState<string | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [autoPronounce, setAutoPronounce] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastKnownScrollTop = useRef(savedFeedState?.forYouScrollTop ?? 0);
+  const forYouCardHeight = useRef(0);
+  const forYouPosition = useRef({
+    activeIndex: savedFeedState?.activeIndex ?? 0,
+    scrollTop: savedFeedState?.forYouScrollTop ?? 0,
+  });
+  const scopeRef = useRef(scope);
+  const previousActiveTab = useRef<AppTab | null>(null);
+  const previousScope = useRef(scope);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const lastInitialTarget = useRef<string | null>(null);
   const lastAutoPronounced = useRef<string | null>(null);
@@ -213,17 +256,22 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     [entries, cards, scope, type, ratios],
   );
   const sessionKey = `${scope}:${type}:${generation}`;
-  const [session, setSession] = useState<FeedSession>(() => ({
-    key: sessionKey,
-    snapshot: queue.map((entry, index) => ({
-      entry,
-      key: `${entry.id}-0-${index}`,
-      absoluteIndex: index,
-    })),
-    appended: [],
-    totalLoaded: queue.length,
-    canAppend: true,
-  }));
+  const [session, setSession] = useState<FeedSession>(() => {
+    if (savedFeedState?.session.key === sessionKey) {
+      return savedFeedState.session;
+    }
+    return {
+      key: sessionKey,
+      snapshot: queue.map((entry, index) => ({
+    entry,
+    key: `${entry.id}-0-${index}`,
+    absoluteIndex: index,
+      })),
+      appended: [],
+      totalLoaded: queue.length,
+      canAppend: true,
+    };
+  });
   const currentSession = useMemo(
     () =>
       session.key === sessionKey &&
@@ -262,6 +310,100 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     () => new Map(cards.map((card) => [card.entryId, card])),
     [cards],
   );
+
+  const persistForYouState = useCallback(
+    (
+      nextActiveIndex: number,
+      scrollTop: number,
+      persistImmediately = false,
+    ) => {
+      if (
+        scope === "for-you" &&
+        !onBack &&
+        !filter.initialEntryId &&
+        onForYouStateChange
+      ) {
+        onForYouStateChange({
+          type,
+          generation,
+          session: currentSession,
+          activeIndex: nextActiveIndex,
+          forYouScrollTop: scrollTop,
+        }, persistImmediately);
+      }
+    },
+    [
+      currentSession,
+      filter.initialEntryId,
+      generation,
+      onBack,
+      onForYouStateChange,
+      scope,
+      type,
+    ],
+  );
+
+  useEffect(() => {
+    persistForYouState(activeIndex, lastKnownScrollTop.current);
+  }, [activeIndex, persistForYouState]);
+
+  useEffect(() => {
+    const enteringFeed =
+      activeTab === "feed" && previousActiveTab.current !== "feed";
+    const enteringForYouScope =
+      scope === "for-you" && previousScope.current !== "for-you";
+    previousActiveTab.current = activeTab;
+    previousScope.current = scope;
+    if (
+      (!enteringFeed && !enteringForYouScope) ||
+      scope !== "for-you" ||
+      onBack ||
+      filter.initialEntryId
+    ) {
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = scrollerRef.current;
+      if (!scroller || scroller.clientHeight === 0) {
+        return;
+      }
+      forYouCardHeight.current = scroller.clientHeight;
+      const endSlideCount =
+        isLoadingMore ||
+        appendError ||
+        (currentSession.canAppend && activeIndex >= feedItems.length - 1)
+          ? 1
+          : 0;
+      const lastIndex = Math.max(0, feedItems.length + endSlideCount - 1);
+      const restoredTop = Math.min(
+        forYouPosition.current.scrollTop,
+        lastIndex * scroller.clientHeight,
+      );
+      scroller.scrollTop = restoredTop;
+      const restoredIndex = Math.round(restoredTop / scroller.clientHeight);
+      setActiveIndex(restoredIndex);
+      lastKnownScrollTop.current = restoredTop;
+      forYouPosition.current = {
+        activeIndex: restoredIndex,
+        scrollTop: restoredTop,
+      };
+      persistForYouState(restoredIndex, restoredTop, true);
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    activeTab,
+    appendError,
+    feedItems.length,
+    filter.initialEntryId,
+    isLoadingMore,
+    onBack,
+    persistForYouState,
+    scope,
+    currentSession.canAppend,
+    activeIndex,
+  ]);
 
   useEffect(() => {
     if (
@@ -358,30 +500,67 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
 
   const handleScroll = useCallback(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || scroller.clientHeight === 0) {
+    if (
+      !scroller ||
+      scroller.clientHeight === 0 ||
+      scroller.getClientRects().length === 0
+    ) {
       return;
     }
-    setActiveIndex(Math.round(scroller.scrollTop / scroller.clientHeight));
-  }, []);
+    const nextActiveIndex = Math.round(
+      scroller.scrollTop / scroller.clientHeight,
+    );
+    forYouCardHeight.current = scroller.clientHeight;
+    setActiveIndex(nextActiveIndex);
+    lastKnownScrollTop.current = scroller.scrollTop;
+    if (scope === "for-you") {
+      forYouPosition.current = {
+        activeIndex: nextActiveIndex,
+        scrollTop: scroller.scrollTop,
+      };
+    }
+    persistForYouState(nextActiveIndex, scroller.scrollTop);
+  }, [persistForYouState, scope]);
 
   const appendBatch = useCallback(async () => {
-    if (
-      scope !== "for-you" ||
-      !currentSession.canAppend ||
-      isAppending.current
-    ) {
+    if (scope !== "for-you" || isAppending.current) {
       return;
     }
 
     isAppending.current = true;
-    const recentItems = feedItems.slice(-3);
-    const excludeEntryIds = new Set(
-      recentItems.map((item) => item.entry.id),
-    );
+    setIsLoadingMore(true);
+    setAppendError(null);
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 20_000);
+    const getExcludedEntryIds = () => {
+      const scroller = scrollerRef.current;
+      const visibleIndex =
+        scopeRef.current === "for-you" && scroller?.clientHeight
+          ? Math.round(scroller.scrollTop / scroller.clientHeight)
+          : forYouPosition.current.activeIndex;
+      const lastShownIndex = Math.min(visibleIndex, feedItems.length - 1);
+      const excluded = new Set(
+        feedItems.map((item) => item.entry.id),
+      );
+      for (const id of feedItems
+        .slice(Math.max(0, lastShownIndex - 24), lastShownIndex + 1)
+        .map((item) => item.entry.id)) {
+        excluded.add(id);
+      }
+      return excluded;
+    };
     const queuedTerms = new Set(
       feedItems.map((item) => item.entry.term.trim().toLowerCase()),
     );
     let nextEntries: LexiEntry[] = [];
+    let failureMessage: string | null = null;
+    let droppedCount = 0;
+    let restoreAfterAppend: { activeIndex: number; scrollTop: number } | null =
+      null;
 
     try {
       if (
@@ -392,98 +571,174 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
           feedItems[activeIndex]?.entry.term ??
           feedItems[feedItems.length - 3]?.entry.term;
         if (topic) {
-          nextEntries = await fetchOnlineFeedEntries(topic, queuedTerms);
-          if (nextEntries.length === 0) {
-            throw new Error("No new dictionary entries were found online.");
+          try {
+            nextEntries = await fetchOnlineFeedEntries(
+              topic,
+              queuedTerms,
+              controller.signal,
+            );
+            const excludedEntryIds = getExcludedEntryIds();
+            nextEntries = nextEntries.filter(
+              (entry) => !excludedEntryIds.has(entry.id),
+            );
+            if (nextEntries.length === 0) {
+              throw new Error("No new dictionary entries were found online.");
+            }
+            await upsertEntries(nextEntries);
+          } catch (error) {
+            console.error(
+              "Could not load online For You words; using local cards.",
+              error,
+            );
+            failureMessage = timedOut
+              ? "The word search timed out."
+              : "Couldn’t load more online words.";
           }
-          await upsertEntries(nextEntries);
         }
       }
 
       if (nextEntries.length === 0) {
+        const excludedEntryIds = getExcludedEntryIds();
         nextEntries = buildFeedQueue(entries, cards, {
           scope: "for-you",
           type: type === "all" ? undefined : type,
           ratios,
           batchSize: FEED_BATCH_SIZE,
-          excludeEntryIds,
+          excludeEntryIds: excludedEntryIds,
         });
       }
-    } catch (error) {
-      console.error(
-        "Could not load online For You words; using local cards.",
-        error,
-      );
-      try {
-        nextEntries = buildFeedQueue(entries, cards, {
-          scope: "for-you",
-          type: type === "all" ? undefined : type,
-          ratios,
-          batchSize: FEED_BATCH_SIZE,
-          excludeEntryIds,
-        });
-      } catch (localError) {
-        isAppending.current = false;
-        setLoadError(
-          localError instanceof Error
-            ? localError.message
-            : "Could not load more cards.",
+      const uniqueBatchIds = getExcludedEntryIds();
+      nextEntries = nextEntries.filter((entry) => {
+        if (uniqueBatchIds.has(entry.id)) {
+          return false;
+        }
+        uniqueBatchIds.add(entry.id);
+        return true;
+      });
+    } catch (localError) {
+      console.error("Could not build a local For You batch.", localError);
+      failureMessage = "Couldn’t load more words.";
+    }
+
+    try {
+      if (nextEntries.length === 0) {
+        setSession({ ...currentSession, canAppend: false });
+        setAppendError(
+          failureMessage ?? "No more local words are available right now.",
         );
         return;
       }
-    }
 
-    if (nextEntries.length === 0) {
-      setSession({ ...currentSession, canAppend: false });
-      window.requestAnimationFrame(() => {
-        isAppending.current = false;
-      });
-      return;
-    }
+      if (failureMessage) {
+        setAppendError(failureMessage);
+      }
 
-    const currentBatch = batchIndex.current;
-    batchIndex.current += 1;
-    const batch = nextEntries.map((entry, index) => ({
-      entry,
-      key: `${entry.id}-${currentBatch}-${index}`,
-      absoluteIndex: currentSession.totalLoaded + index,
-    }));
-    const combined = [...currentSession.appended, ...batch];
-    const droppedCount = Math.max(
-      0,
-      combined.length - MAX_RETAINED_APPEND_ITEMS,
-    );
-    setSession({
-      key: sessionKey,
-      snapshot: currentSession.snapshot,
-      appended: combined.slice(droppedCount),
-      totalLoaded: currentSession.totalLoaded + batch.length,
-      canAppend: true,
-    });
-
-    if (droppedCount > 0) {
-      setActiveIndex((current) =>
-        current >= currentSession.snapshot.length
-          ? Math.max(currentSession.snapshot.length, current - droppedCount)
-          : current,
+      const currentBatch = batchIndex.current;
+      batchIndex.current += 1;
+      const batch = nextEntries.map((entry, index) => ({
+        entry,
+        key: `${entry.id}-${currentBatch}-${index}`,
+        absoluteIndex: currentSession.totalLoaded + index,
+      }));
+      const combined = [...currentSession.appended, ...batch];
+      droppedCount = Math.max(
+        0,
+        combined.length - MAX_RETAINED_APPEND_ITEMS,
       );
-    }
-    window.requestAnimationFrame(() => {
-      if (droppedCount > 0 && scrollerRef.current) {
-        const scroller = scrollerRef.current;
-        scroller.scrollTop = Math.max(
-          0,
-          scroller.scrollTop - droppedCount * scroller.clientHeight,
+
+      const scroller = scrollerRef.current;
+      const cardHeight =
+        scroller?.clientHeight || forYouCardHeight.current;
+      if (cardHeight > 0) {
+        const forYouIsActive = scopeRef.current === "for-you";
+        const currentScrollTop =
+          forYouIsActive && scroller?.clientHeight
+            ? scroller.scrollTop
+            : forYouPosition.current.scrollTop;
+        const visibleIndex =
+          forYouIsActive && scroller?.clientHeight
+            ? Math.round(currentScrollTop / cardHeight)
+            : forYouPosition.current.activeIndex;
+        const waitingOnLoader = visibleIndex >= feedItems.length;
+        const firstNewIndex =
+          currentSession.snapshot.length +
+          Math.max(0, currentSession.appended.length - droppedCount);
+        const nextIndex = waitingOnLoader
+          ? firstNewIndex
+          : Math.max(
+              0,
+              visibleIndex -
+                (droppedCount > 0 && visibleIndex >= currentSession.snapshot.length
+                  ? droppedCount
+                  : 0),
+            );
+        const nextScrollTop = waitingOnLoader || droppedCount > 0
+          ? nextIndex * cardHeight
+          : currentScrollTop;
+        forYouPosition.current = {
+          activeIndex: nextIndex,
+          scrollTop: nextScrollTop,
+        };
+        if (forYouIsActive) {
+          lastKnownScrollTop.current = nextScrollTop;
+          restoreAfterAppend = forYouPosition.current;
+          setActiveIndex(nextIndex);
+        }
+      }
+
+      const nextSession = {
+        key: sessionKey,
+        snapshot: currentSession.snapshot,
+        appended: combined.slice(droppedCount),
+        totalLoaded: currentSession.totalLoaded + batch.length,
+        canAppend: true,
+      };
+      setSession(nextSession);
+      if (
+        scopeRef.current !== "for-you" &&
+        !onBack &&
+        !filter.initialEntryId &&
+        onForYouStateChange
+      ) {
+        onForYouStateChange(
+          {
+            type,
+            generation,
+            session: nextSession,
+            activeIndex: forYouPosition.current.activeIndex,
+            forYouScrollTop: forYouPosition.current.scrollTop,
+          },
+          true,
         );
       }
-      isAppending.current = false;
-    });
+    } finally {
+      clearTimeout(timeout);
+      window.requestAnimationFrame(() => {
+        if (restoreAfterAppend && scopeRef.current === "for-you") {
+          const scroller = scrollerRef.current;
+          if (scroller) {
+            scroller.scrollTop = restoreAfterAppend.scrollTop;
+            lastKnownScrollTop.current = restoreAfterAppend.scrollTop;
+            forYouPosition.current = {
+              activeIndex: restoreAfterAppend.activeIndex,
+              scrollTop: restoreAfterAppend.scrollTop,
+            };
+          }
+        }
+        setIsLoadingMore(false);
+        isAppending.current = false;
+      });
+    }
   }, [
     activeIndex,
     cards,
     currentSession,
     entries,
+    filter.initialEntryId,
     feedItems,
+    generation,
+    onBack,
+    onForYouStateChange,
     ratios,
     scope,
     sessionKey,
@@ -491,37 +746,37 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     upsertEntries,
   ]);
 
+  const retryAppend = useCallback(() => {
+    setAppendError(null);
+    setSession({ ...currentSession, canAppend: true });
+    void appendBatch();
+  }, [appendBatch, currentSession]);
+
   useEffect(() => {
     if (
       scope !== "for-you" ||
       !currentSession.canAppend ||
-      feedItems.length === 0
+      feedItems.length === 0 ||
+      isLoadingMore ||
+      appendError ||
+      activeIndex < feedItems.length - 4
     ) {
       return;
     }
 
-    const scroller = scrollerRef.current;
-    const targetItem = feedItems[Math.max(0, feedItems.length - 3)];
-    const target = targetItem ? cardRefs.current.get(targetItem.key) : undefined;
-    if (!scroller || !target) {
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (observations) => {
-        if (observations.some((observation) => observation.isIntersecting)) {
-          void appendBatch();
-        }
-      },
-      {
-        root: scroller,
-        rootMargin: "0px 0px 18% 0px",
-        threshold: 0.1,
-      },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [appendBatch, currentSession.canAppend, feedItems, scope]);
+    const frame = window.requestAnimationFrame(() => {
+      void appendBatch();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    activeIndex,
+    appendBatch,
+    appendError,
+    currentSession.canAppend,
+    feedItems,
+    isLoadingMore,
+    scope,
+  ]);
 
   const updateCard = useCallback(
     async (entry: LexiEntry, action: "save" | "master") => {
@@ -550,9 +805,47 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
     setGeneration((current) => current + 1);
     setLoadError(null);
     lastAutoPronounced.current = null;
-    isAppending.current = false;
+    lastKnownScrollTop.current = 0;
+    if (scope === "for-you") {
+      forYouPosition.current = { activeIndex: 0, scrollTop: 0 };
+    }
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
+    }
+  };
+
+  const changeScope = (nextScope: FeedScope) => {
+    if (nextScope === scope) {
+      return;
+    }
+    if (scope === "for-you") {
+      const scroller = scrollerRef.current;
+      const scrollTop = scroller?.scrollTop ?? lastKnownScrollTop.current;
+      if (scroller?.clientHeight) {
+        forYouCardHeight.current = scroller.clientHeight;
+      }
+      const nextActiveIndex =
+        scroller?.clientHeight
+          ? Math.round(scrollTop / scroller.clientHeight)
+          : activeIndex;
+      forYouPosition.current = {
+        activeIndex: nextActiveIndex,
+        scrollTop,
+      };
+      persistForYouState(nextActiveIndex, scrollTop, true);
+    }
+
+    scopeRef.current = nextScope;
+    setScope(nextScope);
+    if (nextScope === "for-you") {
+      setActiveIndex(forYouPosition.current.activeIndex);
+      lastKnownScrollTop.current = forYouPosition.current.scrollTop;
+    } else {
+      setActiveIndex(0);
+      lastKnownScrollTop.current = 0;
+      if (scrollerRef.current) {
+        scrollerRef.current.scrollTop = 0;
+      }
     }
   };
 
@@ -563,6 +856,12 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
       navigateToTab("library");
     }
   };
+  const isAtFeedEnd =
+    currentSession.canAppend && activeIndex >= feedItems.length - 1;
+  const showLoadingSlide =
+    scope === "for-you" && (isLoadingMore || appendError || isAtFeedEnd);
+  const showLoadingSpinner =
+    isLoadingMore || (!appendError && isAtFeedEnd);
 
   return (
     <section className="feed-view" aria-label="Vocabulary feed">
@@ -586,10 +885,7 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                 role="tab"
                 aria-selected={scope === item.id}
                 className={scope === item.id ? "is-active" : ""}
-                onClick={() => {
-                  setScope(item.id);
-                  resetPosition();
-                }}
+                onClick={() => changeScope(item.id)}
               >
                 {item.label}
               </button>
@@ -658,23 +954,24 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
             </button>
           </div>
         ) : (
-          feedItems.map((item, index) => {
-            const { entry } = item;
-            const card = cardsByEntry.get(entry.id);
-            return (
-              <article
-                key={item.key}
-                ref={(element) => {
-                  if (element) {
-                    cardRefs.current.set(item.key, element);
-                  } else {
-                    cardRefs.current.delete(item.key);
-                  }
-                }}
-                className="feed-card"
-                data-entry-type={entry.type}
-                data-entry-id={entry.id}
-              >
+          <>
+            {feedItems.map((item, index) => {
+              const { entry } = item;
+              const card = cardsByEntry.get(entry.id);
+              return (
+                <article
+                  key={item.key}
+                  ref={(element) => {
+                    if (element) {
+                      cardRefs.current.set(item.key, element);
+                    } else {
+                      cardRefs.current.delete(item.key);
+                    }
+                  }}
+                  className="feed-card"
+                  data-entry-type={entry.type}
+                  data-entry-id={entry.id}
+                >
                 <div className="feed-card__topline">
                   <span className="feed-type-badge">
                     {entry.type.replace("_", " ")}
@@ -767,16 +1064,41 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   </button>
                 </aside>
 
-                {scope !== "for-you" && (
-                  <span className="feed-card__counter">
-                    {index + 1}
-                    <span>/</span>
-                    {feedItems.length}
-                  </span>
+                  {scope !== "for-you" && (
+                    <span className="feed-card__counter">
+                      {index + 1}
+                      <span>/</span>
+                      {feedItems.length}
+                    </span>
+                  )}
+                </article>
+              );
+            })}
+            {showLoadingSlide && (
+              <section
+                className="feed-loading-card"
+                role={appendError ? "alert" : "status"}
+                aria-live="polite"
+              >
+                {showLoadingSpinner ? (
+                  <>
+                    <span
+                      className="feed-loading-card__spinner"
+                      aria-hidden="true"
+                    />
+                    <p>Finding more words...</p>
+                  </>
+                ) : (
+                  <>
+                    <p>{appendError}</p>
+                    <button type="button" onClick={retryAppend}>
+                      Tap to retry
+                    </button>
+                  </>
                 )}
-              </article>
-            );
-          })
+              </section>
+            )}
+          </>
         )}
       </div>
 
