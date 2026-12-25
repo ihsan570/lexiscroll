@@ -29,9 +29,6 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install dependencies
         run: npm ci
 
@@ -43,7 +40,10 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        run: chmod +x ./gradlew && ./gradlew assembleDebug
+        run: |
+          chmod +x ./gradlew
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          ./gradlew assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
