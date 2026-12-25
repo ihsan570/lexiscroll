@@ -1,0 +1,74 @@
+export interface WordDefinition {
+  definition: string;
+  example?: string;
+  synonyms?: string[];
+}
+
+export interface WordMeaning {
+  partOfSpeech: string;
+  phonetic?: string;
+  definitions: WordDefinition[];
+}
+
+export type LexiEntryType = "word" | "idiom" | "phrasal_verb";
+export type LexiEntrySource = "bundled" | "api" | "custom";
+
+export interface LexiEntry {
+  id: string;
+  term: string;
+  type: LexiEntryType;
+  phonetic?: string;
+  partOfSpeech?: string;
+  definition: string;
+  meanings: WordMeaning[];
+  examples: string[];
+  tags: string[];
+  related?: string[];
+  frequencyRank?: number;
+  source: LexiEntrySource;
+  nuance?: "Separable" | "Inseparable" | "Literal" | "Figurative";
+}
+
+import type { Card } from "ts-fsrs";
+
+export interface LexiCard {
+  entryId: string;
+  fsrsCard: Card;
+  saved: boolean;
+  mastered: boolean;
+  reviewCount: number;
+  updatedAt: number;
+}
+
+export interface DictionaryCache {
+  term: string;
+  entry: LexiEntry;
+  cachedAt: number;
+}
+
+export interface PersonalNote {
+  entryId: string;
+  note: string;
+  updatedAt: number;
+}
+
+export interface LexiSetting {
+  key: string;
+  value: unknown;
+}
+
+export interface FeedMixRatios {
+  new: number;
+  due: number;
+  refresh: number;
+}
+
+export interface TtsPreferences {
+  language: "en-US" | "en-GB";
+  rate: number;
+}
+
+export interface SearchHistoryItem {
+  term: string;
+  openedAt: number;
+}

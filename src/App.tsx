@@ -1,0 +1,184 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import BottomNav from "./components/BottomNav";
+import {
+  AppNavigationContext,
+  type AppTab,
+} from "./components/NavigationContext";
+import { AppDataContext } from "./components/AppDataContext";
+import FeedView from "./components/FeedView";
+import ExploreView from "./components/ExploreView";
+import LibraryView from "./components/LibraryView";
+import QuizView from "./components/QuizView";
+import StatsView from "./components/StatsView";
+import WordProfile from "./components/WordProfile";
+import { db, seedDatabase } from "./db/database";
+import type {
+  LexiCard,
+  LexiEntry,
+  LexiSetting,
+} from "./types/lexiscroll";
+import "./App.css";
+
+const tabCopy: Record<AppTab, { heading: string; description: string }> = {
+  feed: {
+    heading: "For You",
+    description: "A little vocabulary for your next scroll.",
+  },
+  quiz: {
+    heading: "Quick practice",
+    description: "Pick a word to start a focused review.",
+  },
+  explore: {
+    heading: "Explore",
+    description: "Find a new word, phrase, or useful expression.",
+  },
+  library: {
+    heading: "Your library",
+    description: "Your vocabulary deck is ready whenever you are.",
+  },
+  stats: {
+    heading: "Your progress",
+    description: "Keep learning at your own pace.",
+  },
+};
+const appTabs: AppTab[] = ["feed", "quiz", "explore", "library", "stats"];
+
+function TabPanel({ tab }: { tab: AppTab }) {
+  switch (tab) {
+    case "feed":
+      return <FeedView filter={{ scope: "for-you" }} />;
+    case "quiz":
+      return <QuizView />;
+    case "explore":
+      return <ExploreView />;
+    case "library":
+      return <LibraryView />;
+    case "stats":
+      return <StatsView />;
+  }
+}
+
+function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>("feed");
+  const [profileStack, setProfileStack] = useState<string[]>([]);
+  const [entries, setEntries] = useState<LexiEntry[]>([]);
+  const [cards, setCards] = useState<LexiCard[]>([]);
+  const [settings, setSettings] = useState<LexiSetting[]>([]);
+  const [dataNow, setDataNow] = useState(0);
+  const [dataReady, setDataReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const refreshData = useCallback(async () => {
+    await seedDatabase();
+    const [loadedEntries, loadedCards, loadedSettings] = await Promise.all([
+      db.entries.orderBy("frequencyRank").toArray(),
+      db.cards.toArray(),
+      db.settings.toArray(),
+    ]);
+    setEntries(loadedEntries);
+    setCards(loadedCards);
+    setSettings(loadedSettings);
+    setDataNow(Date.now());
+    setDataReady(true);
+    setLoadError(null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    seedDatabase()
+      .then(() =>
+        Promise.all([
+          db.entries.orderBy("frequencyRank").toArray(),
+          db.cards.toArray(),
+          db.settings.toArray(),
+        ]),
+      )
+      .then(([loadedEntries, loadedCards, loadedSettings]) => {
+        if (active) {
+          setEntries(loadedEntries);
+          setCards(loadedCards);
+          setSettings(loadedSettings);
+          setDataNow(Date.now());
+          setDataReady(true);
+          setLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setLoadError(
+            error instanceof Error ? error.message : "Could not load your deck.",
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refreshData]);
+
+  const navigateToTab = useCallback((tab: AppTab) => {
+    setProfileStack([]);
+    setActiveTab(tab);
+  }, []);
+  const openProfile = useCallback((entryId: string) => {
+    setProfileStack((current) => [...current, entryId]);
+  }, []);
+  const closeProfile = useCallback(() => {
+    setProfileStack((current) => current.slice(0, -1));
+  }, []);
+
+  const profileId = profileStack[profileStack.length - 1] ?? null;
+  const navigation = useMemo(
+    () => ({ activeTab, navigateToTab, openProfile, closeProfile }),
+    [activeTab, navigateToTab, openProfile, closeProfile],
+  );
+  const data = useMemo(
+    () => ({ entries, cards, settings, now: dataNow, refreshData }),
+    [entries, cards, settings, dataNow, refreshData],
+  );
+  return (
+    <AppNavigationContext.Provider value={navigation}>
+      <AppDataContext.Provider value={data}>
+        <div className="app-shell">
+          <main className="app-main">
+            {loadError ? (
+              <div className="load-error" role="alert">
+                <h1>Couldn’t load your deck</h1>
+                <p>{loadError}</p>
+              </div>
+            ) : !dataReady ? (
+              <div className="profile-message" role="status">
+                <span className="loading-dot" />
+                <p>Loading your vocabulary…</p>
+              </div>
+            ) : (
+              appTabs.map((tab) => (
+                <div
+                  key={tab}
+                  id={`tab-panel-${tab}`}
+                  className="tab-panel"
+                  role="tabpanel"
+                  aria-label={tabCopy[tab].heading}
+                  hidden={profileId !== null || tab !== activeTab}
+                >
+                  <TabPanel tab={tab} />
+                </div>
+              ))
+            )}
+            {profileId !== null && (
+              <WordProfile id={profileId} onBack={closeProfile} />
+            )}
+          </main>
+          {dataReady && profileId === null && <BottomNav />}
+        </div>
+      </AppDataContext.Provider>
+    </AppNavigationContext.Provider>
+  );
+}
+
+export default App;

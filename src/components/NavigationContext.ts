@@ -1,0 +1,20 @@
+import { createContext, useContext } from "react";
+
+export type AppTab = "feed" | "quiz" | "explore" | "library" | "stats";
+
+export interface AppNavigation {
+  activeTab: AppTab;
+  navigateToTab: (tab: AppTab) => void;
+  openProfile: (entryId: string) => void;
+  closeProfile: () => void;
+}
+
+export const AppNavigationContext = createContext<AppNavigation | null>(null);
+
+export function useAppNavigation(): AppNavigation {
+  const navigation = useContext(AppNavigationContext);
+  if (!navigation) {
+    throw new Error("useAppNavigation must be used inside the app shell.");
+  }
+  return navigation;
+}

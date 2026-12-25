@@ -1,0 +1,287 @@
+[
+  {
+    "id": "word-serendipity",
+    "term": "serendipity",
+    "type": "word",
+    "phonetic": "/ˌserənˈdɪpəti/",
+    "partOfSpeech": "noun",
+    "definition": "A fortunate discovery made by chance.",
+    "meanings": [
+      {
+        "partOfSpeech": "noun",
+        "phonetic": "/ˌserənˈdɪpəti/",
+        "definitions": [
+          {
+            "definition": "The occurrence of events by chance in a happy or beneficial way.",
+            "example": "Finding that quiet cafe was pure serendipity.",
+            "synonyms": ["chance", "fortune", "luck"]
+          }
+        ]
+      }
+    ],
+    "examples": ["Finding that quiet cafe was pure serendipity."],
+    "tags": ["Rare Gems", "Formal"],
+    "related": ["chance", "fortunate", "discovery"],
+    "frequencyRank": 4210,
+    "source": "bundled"
+  },
+  {
+    "id": "word-record",
+    "term": "record",
+    "type": "word",
+    "phonetic": "noun: /ˈrekərd/ · verb: /rəˈkɔrd/",
+    "partOfSpeech": "noun · verb",
+    "definition": "A stored account, or to capture an event or sound.",
+    "meanings": [
+      {
+        "partOfSpeech": "noun",
+        "phonetic": "/ˈrekərd/",
+        "definitions": [
+          {
+            "definition": "A written or electronic account of something.",
+            "example": "Please keep a record of every transaction."
+          }
+        ]
+      },
+      {
+        "partOfSpeech": "verb",
+        "phonetic": "/rəˈkɔrd/",
+        "definitions": [
+          {
+            "definition": "To capture or document sound, an image, or information.",
+            "example": "They will record the interview tomorrow."
+          }
+        ]
+      }
+    ],
+    "examples": ["Please keep a record of every transaction.", "They will record the interview tomorrow."],
+    "tags": ["Everyday Spoken", "Heteronym"],
+    "related": ["document", "register", "capture"],
+    "frequencyRank": 110,
+    "source": "bundled"
+  },
+  {
+    "id": "word-present",
+    "term": "present",
+    "type": "word",
+    "phonetic": "adj/noun: /ˈprezənt/ · verb: /prɪˈzent/",
+    "partOfSpeech": "adjective · noun · verb",
+    "definition": "Currently in place, a gift, or to introduce something.",
+    "meanings": [
+      {
+        "partOfSpeech": "adjective",
+        "phonetic": "/ˈprezənt/",
+        "definitions": [
+          {
+            "definition": "Existing or being in a particular place at a particular time.",
+            "example": "Everyone present voted to approve the plan."
+          }
+        ]
+      },
+      {
+        "partOfSpeech": "noun",
+        "phonetic": "/ˈprezənt/",
+        "definitions": [
+          {
+            "definition": "A gift given to someone.",
+            "example": "She wrapped the present in blue paper."
+          }
+        ]
+      },
+      {
+        "partOfSpeech": "verb",
+        "phonetic": "/prɪˈzent/",
+        "definitions": [
+          {
+            "definition": "To introduce or formally show something.",
+            "example": "He will present the findings at noon."
+          }
+        ]
+      }
+    ],
+    "examples": ["Everyone present voted to approve the plan.", "He will present the findings at noon."],
+    "tags": ["Everyday Spoken", "Heteronym"],
+    "related": ["gift", "introduce", "current"],
+    "frequencyRank": 85,
+    "source": "bundled"
+  },
+  {
+    "id": "word-pragmatic",
+    "term": "pragmatic",
+    "type": "word",
+    "phonetic": "/præɡˈmætik/",
+    "partOfSpeech": "adjective",
+    "definition": "Focused on practical results rather than theory.",
+    "meanings": [
+      {
+        "partOfSpeech": "adjective",
+        "phonetic": "/præɡˈmætik/",
+        "definitions": [
+          {
+            "definition": "Dealing with problems in a practical and realistic way.",
+            "example": "We need a pragmatic solution before the deadline.",
+            "synonyms": ["practical", "realistic", "logical"]
+          }
+        ]
+      }
+    ],
+    "examples": ["We need a pragmatic solution before the deadline."],
+    "tags": ["Business", "Formal"],
+    "related": ["practical", "realistic", "strategic"],
+    "frequencyRank": 1840,
+    "source": "bundled"
+  },
+  {
+    "id": "word-eloquent",
+    "term": "eloquent",
+    "type": "word",
+    "phonetic": "/ˈeləkwənt/",
+    "partOfSpeech": "adjective",
+    "definition": "Fluent or persuasive in speaking or writing.",
+    "meanings": [
+      {
+        "partOfSpeech": "adjective",
+        "phonetic": "/ˈeləkwənt/",
+        "definitions": [
+          {
+            "definition": "Clearly expressing emotion or meaning in a fluent way.",
+            "example": "Her eloquent speech moved the entire audience."
+          }
+        ]
+      }
+    ],
+    "examples": ["Her eloquent speech moved the entire audience."],
+    "tags": ["Rare Gems", "Formal"],
+    "related": ["articulate", "expressive", "persuasive"],
+    "frequencyRank": 3675,
+    "source": "bundled"
+  },
+  {
+    "id": "word-mitigate",
+    "term": "mitigate",
+    "type": "word",
+    "phonetic": "/ˈmɪtɪɡeɪt/",
+    "partOfSpeech": "verb",
+    "definition": "To make something less severe or harmful.",
+    "meanings": [
+      {
+        "partOfSpeech": "verb",
+        "phonetic": "/ˈmɪtɪɡeɪt/",
+        "definitions": [
+          {
+            "definition": "To reduce the seriousness or painfulness of something.",
+            "example": "The team added safeguards to mitigate the risk.",
+            "synonyms": ["lessen", "alleviate", "reduce"]
+          }
+        ]
+      }
+    ],
+    "examples": ["The team added safeguards to mitigate the risk."],
+    "tags": ["Business", "Formal"],
+    "related": ["alleviate", "reduce", "lessen"],
+    "frequencyRank": 2470,
+    "source": "bundled"
+  },
+  {
+    "id": "idiom-break-the-ice",
+    "term": "break the ice",
+    "type": "idiom",
+    "phonetic": "/breɪk ði aɪs/",
+    "partOfSpeech": "idiom",
+    "definition": "To do or say something that makes people feel more relaxed.",
+    "meanings": [
+      {
+        "partOfSpeech": "idiom",
+        "definitions": [
+          {
+            "definition": "To relieve tension or shyness in a social situation.",
+            "example": "A quick joke helped him break the ice at the meeting."
+          }
+        ]
+      }
+    ],
+    "examples": ["A quick joke helped him break the ice at the meeting."],
+    "tags": ["Everyday Spoken", "Trending"],
+    "related": ["ease tension", "start a conversation"],
+    "frequencyRank": 950,
+    "source": "bundled",
+    "nuance": "Figurative"
+  },
+  {
+    "id": "idiom-under-the-weather",
+    "term": "under the weather",
+    "type": "idiom",
+    "phonetic": "/ˌʌndər ðə ˈweðər/",
+    "partOfSpeech": "idiom",
+    "definition": "Feeling slightly ill or unwell.",
+    "meanings": [
+      {
+        "partOfSpeech": "idiom",
+        "definitions": [
+          {
+            "definition": "To feel sick or in poor health.",
+            "example": "I stayed home because I was feeling under the weather."
+          }
+        ]
+      }
+    ],
+    "examples": ["I stayed home because I was feeling under the weather."],
+    "tags": ["Everyday Spoken", "Idioms"],
+    "related": ["ill", "off color", "unwell"],
+    "frequencyRank": 1380,
+    "source": "bundled",
+    "nuance": "Figurative"
+  },
+  {
+    "id": "phrasal-look-up",
+    "term": "look up",
+    "type": "phrasal_verb",
+    "phonetic": "/lʊk ʌp/",
+    "partOfSpeech": "phrasal verb",
+    "definition": "To search for information in a reference source.",
+    "meanings": [
+      {
+        "partOfSpeech": "phrasal verb",
+        "phonetic": "/lʊk ʌp/",
+        "definitions": [
+          {
+            "definition": "To search for information in a book or database.",
+            "example": "I looked up the word in the dictionary."
+          }
+        ]
+      }
+    ],
+    "examples": ["I looked up the word in the dictionary.", "Look the address up before you leave."],
+    "tags": ["Everyday Spoken", "Phrasal Verbs"],
+    "related": ["search", "check", "find"],
+    "frequencyRank": 460,
+    "source": "bundled",
+    "nuance": "Separable"
+  },
+  {
+    "id": "phrasal-run-out",
+    "term": "run out",
+    "type": "phrasal_verb",
+    "phonetic": "/rʌn aʊt/",
+    "partOfSpeech": "phrasal verb",
+    "definition": "To use the last of a supply or reach the end.",
+    "meanings": [
+      {
+        "partOfSpeech": "phrasal verb",
+        "phonetic": "/rʌn aʊt/",
+        "definitions": [
+          {
+            "definition": "To exhaust a supply of something.",
+            "example": "We ran out of coffee yesterday."
+          }
+        ]
+      }
+    ],
+    "examples": ["We ran out of coffee yesterday.", "The meeting ran out of time."],
+    "tags": ["Everyday Spoken", "Phrasal Verbs"],
+    "related": ["exhaust", "finish", "deplete"],
+    "frequencyRank": 520,
+    "source": "bundled",
+    "nuance": "Inseparable"
+  }
+]

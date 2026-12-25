@@ -1,0 +1,566 @@
+import { useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { Download, FileUp, Save } from "lucide-react";
+import type { Card } from "ts-fsrs";
+import { useAppData } from "./AppDataContext";
+import { db } from "../db/database";
+import type {
+  DictionaryCache,
+  FeedMixRatios,
+  LexiCard,
+  LexiEntry,
+  LexiSetting,
+  PersonalNote,
+  SearchHistoryItem,
+  TtsPreferences,
+  WordMeaning,
+} from "../types/lexiscroll";
+
+const defaultMix: FeedMixRatios = { new: 60, due: 30, refresh: 10 };
+const defaultTts: TtsPreferences = { language: "en-US", rate: 1 };
+
+interface BackupPayload {
+  schemaVersion: 1;
+  exportedAt: string;
+  entries: LexiEntry[];
+  cards: LexiCard[];
+  settings: LexiSetting[];
+  personalNotes: PersonalNote[];
+  dictionaryCache: DictionaryCache[];
+  searchHistory: SearchHistoryItem[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readMix(value: unknown): FeedMixRatios {
+  if (
+    isRecord(value) &&
+    typeof value.new === "number" &&
+    typeof value.due === "number" &&
+    typeof value.refresh === "number" &&
+    value.new + value.due + value.refresh === 100
+  ) {
+    return {
+      new: value.new,
+      due: value.due,
+      refresh: value.refresh,
+    };
+  }
+  return defaultMix;
+}
+
+function readTts(value: unknown): TtsPreferences {
+  if (
+    isRecord(value) &&
+    (value.language === "en-US" || value.language === "en-GB") &&
+    typeof value.rate === "number" &&
+    value.rate >= 0.6 &&
+    value.rate <= 1.4
+  ) {
+    return { language: value.language, rate: value.rate };
+  }
+  return defaultTts;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isMeaning(value: unknown): value is WordMeaning {
+  return (
+    isRecord(value) &&
+    typeof value.partOfSpeech === "string" &&
+    Array.isArray(value.definitions) &&
+    value.definitions.every(
+      (definition) =>
+        isRecord(definition) &&
+        typeof definition.definition === "string" &&
+        (definition.example === undefined ||
+          typeof definition.example === "string") &&
+        (definition.synonyms === undefined ||
+          isStringArray(definition.synonyms)),
+    )
+  );
+}
+
+function isEntry(value: unknown): value is LexiEntry {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.term === "string" &&
+    (value.type === "word" ||
+      value.type === "idiom" ||
+      value.type === "phrasal_verb") &&
+    typeof value.definition === "string" &&
+    Array.isArray(value.meanings) &&
+    value.meanings.every(isMeaning) &&
+    isStringArray(value.examples) &&
+    isStringArray(value.tags) &&
+    (value.source === "bundled" ||
+      value.source === "api" ||
+      value.source === "custom") &&
+    (value.related === undefined || isStringArray(value.related))
+  );
+}
+
+function asValidDate(value: unknown): Date | null {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return null;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function reviveCard(value: unknown): LexiCard | null {
+  if (
+    !isRecord(value) ||
+    typeof value.entryId !== "string" ||
+    typeof value.saved !== "boolean" ||
+    typeof value.mastered !== "boolean" ||
+    typeof value.reviewCount !== "number" ||
+    typeof value.updatedAt !== "number" ||
+    !isRecord(value.fsrsCard)
+  ) {
+    return null;
+  }
+
+  const due = asValidDate(value.fsrsCard.due);
+  const fsrs = value.fsrsCard;
+  const requiredNumbers = [
+    fsrs.stability,
+    fsrs.difficulty,
+    fsrs.scheduled_days,
+    fsrs.learning_steps,
+    fsrs.reps,
+    fsrs.lapses,
+    fsrs.state,
+  ];
+  if (!due || !requiredNumbers.every((item) => typeof item === "number")) {
+    return null;
+  }
+
+  const lastReview =
+    fsrs.last_review === undefined || fsrs.last_review === null
+      ? undefined
+      : asValidDate(fsrs.last_review);
+  if (fsrs.last_review != null && !lastReview) {
+    return null;
+  }
+
+  return {
+    entryId: value.entryId,
+    saved: value.saved,
+    mastered: value.mastered,
+    reviewCount: value.reviewCount,
+    updatedAt: value.updatedAt,
+    fsrsCard: {
+      due,
+      stability: fsrs.stability as number,
+      difficulty: fsrs.difficulty as number,
+      scheduled_days: fsrs.scheduled_days as number,
+      learning_steps: fsrs.learning_steps as number,
+      reps: fsrs.reps as number,
+      lapses: fsrs.lapses as number,
+      state: fsrs.state as Card["state"],
+      ...(lastReview ? { last_review: lastReview } : {}),
+    },
+  };
+}
+
+function readBackup(value: unknown): BackupPayload {
+  if (
+    !isRecord(value) ||
+    value.schemaVersion !== 1 ||
+    !Array.isArray(value.entries) ||
+    !value.entries.every(isEntry) ||
+    !Array.isArray(value.cards) ||
+    !Array.isArray(value.settings) ||
+    !value.settings.every(
+      (setting) => isRecord(setting) && typeof setting.key === "string",
+    ) ||
+    !Array.isArray(value.personalNotes) ||
+    !value.personalNotes.every(
+      (note) =>
+        isRecord(note) &&
+        typeof note.entryId === "string" &&
+        typeof note.note === "string" &&
+        typeof note.updatedAt === "number",
+    ) ||
+    !Array.isArray(value.dictionaryCache) ||
+    !value.dictionaryCache.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.term === "string" &&
+        isEntry(item.entry) &&
+        typeof item.cachedAt === "number",
+    ) ||
+    !Array.isArray(value.searchHistory) ||
+    !value.searchHistory.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.term === "string" &&
+        typeof item.openedAt === "number",
+    )
+  ) {
+    throw new Error("This file is not a supported LexiScroll backup.");
+  }
+
+  const cards = value.cards.map(reviveCard);
+  if (cards.some((card) => card === null)) {
+    throw new Error("The backup contains an invalid review card.");
+  }
+
+  return {
+    schemaVersion: 1,
+    exportedAt:
+      typeof value.exportedAt === "string" ? value.exportedAt : "",
+    entries: value.entries,
+    cards: cards as LexiCard[],
+    settings: value.settings as LexiSetting[],
+    personalNotes: value.personalNotes as PersonalNote[],
+    dictionaryCache: value.dictionaryCache as DictionaryCache[],
+    searchHistory: value.searchHistory as SearchHistoryItem[],
+  };
+}
+
+function adjustMix(
+  current: FeedMixRatios,
+  key: keyof FeedMixRatios,
+  value: number,
+): FeedMixRatios {
+  const nextValue = Math.max(0, Math.min(100, value));
+  const otherKeys = (Object.keys(current) as Array<keyof FeedMixRatios>).filter(
+    (item) => item !== key,
+  );
+  const otherTotal = current[otherKeys[0]] + current[otherKeys[1]];
+  const remaining = 100 - nextValue;
+  const first =
+    otherTotal === 0
+      ? Math.round(remaining / 2)
+      : Math.round((remaining * current[otherKeys[0]]) / otherTotal);
+  return {
+    ...current,
+    [key]: nextValue,
+    [otherKeys[0]]: first,
+    [otherKeys[1]]: remaining - first,
+  };
+}
+
+export default function StatsView() {
+  const { entries, cards, settings, now, refreshData } = useAppData();
+  const [mix, setMix] = useState(() =>
+    readMix(settings.find((setting) => setting.key === "feedMix")?.value),
+  );
+  const [tts, setTts] = useState(() =>
+    readTts(settings.find((setting) => setting.key === "tts")?.value),
+  );
+  const [mixDirty, setMixDirty] = useState(false);
+  const [ttsDirty, setTtsDirty] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const masteredCount = cards.filter((card) => card.mastered).length;
+  const activeCount = cards.filter((card) => card.saved && !card.mastered).length;
+  const dueCount = cards.filter(
+    (card) =>
+      card.reviewCount > 0 &&
+      !card.mastered &&
+      card.fsrsCard.due.getTime() <= now,
+  ).length;
+  const streakSetting = settings.find(
+    (setting) => setting.key === "dailyStreak",
+  )?.value;
+  const streak =
+    typeof streakSetting === "number" && Number.isFinite(streakSetting)
+      ? streakSetting
+      : 0;
+
+  const saveSettings = async () => {
+    try {
+      await db.settings.bulkPut([
+        { key: "feedMix", value: mix },
+        { key: "tts", value: tts },
+      ]);
+      await refreshData();
+      setMixDirty(false);
+      setTtsDirty(false);
+      setMessage("Settings saved.");
+      setError(null);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not save settings.",
+      );
+    }
+  };
+
+  const exportBackup = async () => {
+    try {
+      const [
+        backupEntries,
+        backupCards,
+        backupSettings,
+        personalNotes,
+        dictionaryCache,
+        searchHistory,
+      ] = await Promise.all([
+        db.entries.toArray(),
+        db.cards.toArray(),
+        db.settings.toArray(),
+        db.personalNotes.toArray(),
+        db.dictionaryCache.toArray(),
+        db.searchHistory.toArray(),
+      ]);
+      const backup: BackupPayload = {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        entries: backupEntries,
+        cards: backupCards,
+        settings: backupSettings,
+        personalNotes,
+        dictionaryCache,
+        searchHistory,
+      };
+      const file = new Blob([JSON.stringify(backup, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lexiscroll-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage("Backup exported.");
+      setError(null);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not export backup.",
+      );
+    }
+  };
+
+  const importBackup = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    try {
+      const payload = readBackup(JSON.parse(await file.text()) as unknown);
+      const existingIds = new Set(
+        (await db.entries.toCollection().primaryKeys()).map(String),
+      );
+      const knownIds = new Set([
+        ...existingIds,
+        ...payload.entries.map((entry) => entry.id),
+      ]);
+      if (payload.cards.some((card) => !knownIds.has(card.entryId))) {
+        throw new Error("The backup has review cards without matching entries.");
+      }
+
+      await db.transaction(
+        "rw",
+        [
+          db.entries,
+          db.cards,
+          db.settings,
+          db.personalNotes,
+          db.dictionaryCache,
+          db.searchHistory,
+        ],
+        async () => {
+          await db.entries.bulkPut(payload.entries);
+          await db.cards.bulkPut(payload.cards);
+          await db.settings.bulkPut(payload.settings);
+          await db.personalNotes.bulkPut(payload.personalNotes);
+          await db.dictionaryCache.bulkPut(payload.dictionaryCache);
+          await db.searchHistory.bulkPut(payload.searchHistory);
+        },
+      );
+      await refreshData();
+      setMix(
+        readMix(payload.settings.find((setting) => setting.key === "feedMix")?.value),
+      );
+      setTts(
+        readTts(payload.settings.find((setting) => setting.key === "tts")?.value),
+      );
+      setMixDirty(false);
+      setTtsDirty(false);
+      setMessage("Backup merged with your local library.");
+      setError(null);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not import this backup.",
+      );
+      setMessage(null);
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  return (
+    <section className="stats-view" aria-label="Stats and settings">
+      <header className="page-heading">
+        <span className="eyebrow">YOUR PROGRESS</span>
+        <h1>Stats</h1>
+        <p>A small look at what you’ve learned so far.</p>
+      </header>
+
+      <div className="stats-grid">
+        <div className="stats-card">
+          <span>Total mastered</span>
+          <strong>{masteredCount}</strong>
+        </div>
+        <div className="stats-card">
+          <span>Learning queue</span>
+          <strong>{activeCount}</strong>
+        </div>
+        <div className="stats-card">
+          <span>Due today</span>
+          <strong>{dueCount}</strong>
+        </div>
+        <div className="stats-card">
+          <span>Daily streak</span>
+          <strong>{streak} <small>days</small></strong>
+        </div>
+      </div>
+
+      <section className="settings-section">
+        <div className="settings-heading">
+          <div>
+            <h2>Feed mix</h2>
+            <p>Choose the balance for For You.</p>
+          </div>
+          <span className="settings-total">
+            {mix.new + mix.due + mix.refresh}%
+          </span>
+        </div>
+        {([
+          ["new", "New"],
+          ["due", "Due reviews"],
+          ["refresh", "Refreshers"],
+        ] as const).map(([key, label]) => (
+          <label className="range-setting" key={key}>
+            <span>
+              {label} <strong>{mix[key]}%</strong>
+            </span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={mix[key]}
+              onChange={(event) => {
+                setMix((current) =>
+                  adjustMix(current, key, Number(event.target.value)),
+                );
+                setMixDirty(true);
+                setMessage(null);
+              }}
+            />
+          </label>
+        ))}
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-heading">
+          <div>
+            <h2>Pronunciation</h2>
+            <p>Offline text-to-speech preferences.</p>
+          </div>
+        </div>
+        <label className="select-setting">
+          Accent
+          <select
+            value={tts.language}
+            onChange={(event) => {
+              const language = event.target.value;
+              if (language === "en-US" || language === "en-GB") {
+                setTts((current) => ({ ...current, language }));
+                setTtsDirty(true);
+                setMessage(null);
+              }
+            }}
+          >
+            <option value="en-US">US English</option>
+            <option value="en-GB">UK English</option>
+          </select>
+        </label>
+        <label className="range-setting">
+          <span>
+            Speaking speed <strong>{tts.rate.toFixed(1)}×</strong>
+          </span>
+          <input
+            type="range"
+            min="0.6"
+            max="1.4"
+            step="0.1"
+            value={tts.rate}
+            onChange={(event) => {
+              setTts((current) => ({
+                ...current,
+                rate: Number(event.target.value),
+              }));
+              setTtsDirty(true);
+              setMessage(null);
+            }}
+          />
+        </label>
+      </section>
+
+      {(mixDirty || ttsDirty) && (
+        <button
+          className="settings-save"
+          type="button"
+          onClick={() => void saveSettings()}
+        >
+          <Save size={16} />
+          Save settings
+        </button>
+      )}
+
+      <section className="settings-section backup-section">
+        <div className="settings-heading">
+          <div>
+            <h2>Local backup</h2>
+            <p>Export or merge a JSON backup on this device.</p>
+          </div>
+        </div>
+        <div className="backup-actions">
+          <button type="button" onClick={() => void exportBackup()}>
+            <Download size={17} />
+            Export JSON
+          </button>
+          <button type="button" onClick={() => fileInput.current?.click()}>
+            <FileUp size={17} />
+            Import JSON
+          </button>
+          <input
+            ref={fileInput}
+            className="visually-hidden"
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => void importBackup(event)}
+          />
+        </div>
+        <p className="backup-note">
+          Import merges records and replaces matching IDs. Local records not in the file stay on this device.
+        </p>
+      </section>
+
+      {message && (
+        <p className="settings-message" role="status">
+          {message}
+        </p>
+      )}
+      {error && (
+        <p className="settings-error" role="alert">
+          {error}
+        </p>
+      )}
+      <p className="stats-entry-count">{entries.length} entries in your deck</p>
+    </section>
+  );
+}
