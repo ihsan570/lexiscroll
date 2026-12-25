@@ -28,6 +28,26 @@ interface DatamuseResult {
   tags?: string[];
 }
 
+export function normalizeDictionaryTerm(term: string): string {
+  return term.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export function getDictionaryTermPrefix(term: string): string {
+  const normalized = normalizeDictionaryTerm(term);
+  const length = Math.min(normalized.length, 5);
+  return length === 0 ? "" : `${length}:${normalized.slice(0, 5)}`;
+}
+
+export function normalizeDictionaryDefinition(definition: string): string {
+  return definition
+    .normalize("NFKC")
+    .replace(/\([^)]*\)/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function isDatamuseResult(value: unknown): value is DatamuseResult {
   if (typeof value !== "object" || value === null || !("word" in value)) {
     return false;
@@ -86,11 +106,11 @@ async function fetchDatamuseResults(
 }
 
 function uniqueRelatedTerms(terms: string[], entryTerm: string): string[] {
-  const excluded = entryTerm.trim().toLowerCase();
+  const excluded = normalizeDictionaryTerm(entryTerm);
   const unique = new Map<string, string>();
   for (const candidate of terms) {
     const term = candidate.trim();
-    const key = term.toLowerCase();
+    const key = normalizeDictionaryTerm(term);
     if (key && key !== excluded && !unique.has(key)) {
       unique.set(key, term);
     }
@@ -251,7 +271,9 @@ async function fetchWordFromApi(
 export async function fetchDictionaryEntry(
   term: string,
   signal?: AbortSignal,
+  options: { persist?: boolean } = {},
 ): Promise<LexiEntry | null> {
+  const shouldPersist = options.persist !== false;
   const normalizedTerm = term.trim().toLowerCase();
   if (!normalizedTerm) {
     return null;
@@ -260,8 +282,10 @@ export async function fetchDictionaryEntry(
   const cached = await db.dictionaryCache.get(normalizedTerm);
   if (cached) {
     const entry = await enrichDictionaryEntry(cached.entry, signal);
-    await upsertLexiEntries([entry]);
-    if (entry !== cached.entry) {
+    if (shouldPersist) {
+      await upsertLexiEntries([entry]);
+    }
+    if (shouldPersist && entry !== cached.entry) {
       await db.dictionaryCache.put({
         ...cached,
         entry,
@@ -313,7 +337,7 @@ export async function fetchDictionaryEntry(
     meaning.definitions.flatMap((definition) => definition.synonyms ?? []),
   )) {
     const term = synonym.trim();
-    const key = term.toLowerCase();
+    const key = normalizeDictionaryTerm(term);
     if (key && !relatedTerms.has(key)) {
       relatedTerms.set(key, term);
     }
@@ -335,15 +359,17 @@ export async function fetchDictionaryEntry(
     source: "api",
   };
 
-  await upsertLexiEntries([entry]);
-  await db.dictionaryCache.put({
-    term: normalizedTerm,
-    entry,
-    cachedAt: Date.now(),
-  });
+  if (shouldPersist) {
+    await upsertLexiEntries([entry]);
+    await db.dictionaryCache.put({
+      term: normalizedTerm,
+      entry,
+      cachedAt: Date.now(),
+    });
+  }
 
   const enrichedEntry = await enrichDictionaryEntry(entry, signal);
-  if (enrichedEntry !== entry) {
+  if (shouldPersist && enrichedEntry !== entry) {
     await upsertLexiEntries([enrichedEntry]);
     await db.dictionaryCache.put({
       term: normalizedTerm,
@@ -353,4 +379,19 @@ export async function fetchDictionaryEntry(
   }
 
   return enrichedEntry;
+}
+
+export async function cacheDictionaryEntries(
+  entries: LexiEntry[],
+): Promise<void> {
+  if (entries.length === 0) {
+    return;
+  }
+  await db.dictionaryCache.bulkPut(
+    entries.map((entry) => ({
+      term: entry.term.trim().toLowerCase(),
+      entry,
+      cachedAt: Date.now(),
+    })),
+  );
 }

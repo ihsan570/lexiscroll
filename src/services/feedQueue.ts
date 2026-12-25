@@ -1,4 +1,8 @@
 import type { LexiEntry, LexiEntryType, LexiCard } from "../types/lexiscroll";
+import {
+  getDictionaryTermPrefix,
+  normalizeDictionaryDefinition,
+} from "./dictionaryApi";
 
 export interface FeedFilter {
   scope: "for-you" | "saved" | "due" | "mastered";
@@ -12,13 +16,57 @@ export interface FeedFilter {
   excludeEntryIds?: ReadonlySet<string>;
 }
 
-function shuffle<T>(items: T[]): T[] {
+export function shuffleFeedItems<T>(items: readonly T[]): T[] {
   const result = [...items];
   for (let index = result.length - 1; index > 0; index -= 1) {
     const swapIndex = Math.floor(Math.random() * (index + 1));
     [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
   }
   return result;
+}
+
+export function selectDiverseFeedEntries(
+  candidates: LexiEntry[],
+  recentlyShown: LexiEntry[],
+  limit = Number.POSITIVE_INFINITY,
+): LexiEntry[] {
+  const seenPrefixes = new Set(
+    recentlyShown
+      .map((entry) => getDictionaryTermPrefix(entry.term))
+      .filter(Boolean),
+  );
+  const accepted: LexiEntry[] = [];
+
+  for (const candidate of shuffleFeedItems(candidates)) {
+    const prefix = getDictionaryTermPrefix(candidate.term);
+    if (!prefix || seenPrefixes.has(prefix)) {
+      continue;
+    }
+
+    const definition = normalizeDictionaryDefinition(candidate.definition);
+    const repeatsDefinition =
+      definition.length > 0 &&
+      accepted.some((entry) => {
+        const priorDefinition = normalizeDictionaryDefinition(entry.definition);
+        return (
+          priorDefinition.length > 0 &&
+          (definition === priorDefinition ||
+            definition.includes(priorDefinition) ||
+            priorDefinition.includes(definition))
+        );
+      });
+    if (repeatsDefinition) {
+      continue;
+    }
+
+    seenPrefixes.add(prefix);
+    accepted.push(candidate);
+    if (accepted.length >= limit) {
+      break;
+    }
+  }
+
+  return shuffleFeedItems(accepted);
 }
 
 function getBatchCounts(
@@ -73,7 +121,7 @@ function buildForYouBatch(
     eligible.length,
     Math.max(1, Math.floor(filter.batchSize ?? 10)),
   );
-  const newEntries = shuffle(
+  const newEntries = shuffleFeedItems(
     eligible.filter((entry) => {
       const card = cardsByEntry.get(entry.id);
       return !card || card.reviewCount === 0;
@@ -93,7 +141,7 @@ function buildForYouBatch(
         (cardsByEntry.get(a.id)?.fsrsCard.due.getTime() ?? 0) -
         (cardsByEntry.get(b.id)?.fsrsCard.due.getTime() ?? 0),
     );
-  const refreshers = shuffle(
+  const refreshers = shuffleFeedItems(
     eligible.filter((entry) => {
       const card = cardsByEntry.get(entry.id);
       return (

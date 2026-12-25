@@ -15,8 +15,17 @@ import {
   toggleLexiCardSaved,
   toggleLexiCardMastered,
 } from "../db/database";
-import { fetchDictionaryEntry } from "../services/dictionaryApi";
-import { buildFeedQueue } from "../services/feedQueue";
+import {
+  cacheDictionaryEntries,
+  fetchDictionaryEntry,
+  getDictionaryTermPrefix,
+  normalizeDictionaryTerm,
+} from "../services/dictionaryApi";
+import {
+  buildFeedQueue,
+  selectDiverseFeedEntries,
+  shuffleFeedItems,
+} from "../services/feedQueue";
 import { speakText } from "../services/tts";
 import type {
   FeedMixRatios,
@@ -74,50 +83,152 @@ const FEED_BATCH_SIZE = 10;
 const MAX_RETAINED_APPEND_ITEMS = 30;
 const ONLINE_CANDIDATE_LIMIT = 10;
 const ONLINE_LOOKUP_CONCURRENCY = 5;
+const ONLINE_SEED_TOPICS = [
+  "architecture",
+  "emotion",
+  "strategy",
+  "science",
+  "cinema",
+  "nature",
+  "history",
+  "music",
+  "travel",
+  "psychology",
+  "craft",
+  "ethics",
+  "astronomy",
+  "cooking",
+  "economics",
+  "language",
+  "mathematics",
+  "sports",
+  "geography",
+  "technology",
+  "mythology",
+  "medicine",
+  "law",
+  "education",
+  "art",
+  "weather",
+  "ocean",
+  "agriculture",
+  "business",
+  "friendship",
+  "design",
+  "politics",
+  "literature",
+  "ecology",
+  "fashion",
+  "engineering",
+  "photography",
+  "dance",
+];
+let nextOnlineTopicIndex = 0;
+
+function getNextOnlineTopics(): string[] {
+  const topicCount = 6 + Math.floor(Math.random() * 3);
+  const topics = Array.from(
+    { length: topicCount },
+    (_, index) =>
+      ONLINE_SEED_TOPICS[
+        (nextOnlineTopicIndex + index) % ONLINE_SEED_TOPICS.length
+      ],
+  );
+  nextOnlineTopicIndex =
+    (nextOnlineTopicIndex + topicCount) % ONLINE_SEED_TOPICS.length;
+  return topics;
+}
 
 async function fetchOnlineFeedEntries(
-  topic: string,
   queuedTerms: ReadonlySet<string>,
+  recentlyShown: LexiEntry[],
   signal: AbortSignal,
 ): Promise<LexiEntry[]> {
-  const response = await fetch(
-    `https://api.datamuse.com/words?ml=${encodeURIComponent(topic)}&max=20`,
-    { signal },
-  );
-  if (!response.ok) {
-    throw new Error(`Datamuse lookup failed with HTTP ${response.status}.`);
-  }
-
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) {
-    throw new Error("Datamuse returned an invalid response.");
-  }
-
   const knownTerms = new Set(
-    (await db.entries.toArray()).map((entry) => entry.term.trim().toLowerCase()),
+    (await db.entries.toArray()).map((entry) =>
+      normalizeDictionaryTerm(entry.term),
+    ),
   );
   for (const term of queuedTerms) {
-    knownTerms.add(term.trim().toLowerCase());
+    knownTerms.add(normalizeDictionaryTerm(term));
   }
 
-  const candidateTerms = payload
-    .filter(
-      (item): item is DatamuseWord =>
-        typeof item === "object" &&
-        item !== null &&
-        "word" in item &&
-        typeof item.word === "string",
-    )
-    .map((item) => item.word.trim())
-    .filter((term) => {
-      const key = term.toLowerCase();
-      if (!key || knownTerms.has(key)) {
-        return false;
+  const selectedPrefixes = new Set(
+    recentlyShown
+      .map((entry) => getDictionaryTermPrefix(entry.term))
+      .filter(Boolean),
+  );
+  const topicCandidates = await Promise.all(
+    getNextOnlineTopics().map(async (topic) => {
+      try {
+        const relation = Math.random() < 0.5 ? "ml" : "rel_trg";
+        const response = await fetch(
+          `https://api.datamuse.com/words?${relation}=${encodeURIComponent(topic)}&max=20`,
+          { signal },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `Datamuse lookup failed with HTTP ${response.status}.`,
+          );
+        }
+
+        const payload: unknown = await response.json();
+        if (!Array.isArray(payload)) {
+          throw new Error("Datamuse returned an invalid response.");
+        }
+        return shuffleFeedItems(
+          payload
+            .filter(
+              (item): item is DatamuseWord =>
+                typeof item === "object" &&
+                item !== null &&
+                "word" in item &&
+                typeof item.word === "string",
+            )
+            .map((item) => item.word.trim())
+            .filter(Boolean),
+        );
+      } catch (error) {
+        if (signal.aborted) {
+          throw error;
+        }
+        console.error(`Datamuse topic lookup failed for "${topic}".`, error);
+        return [];
       }
+    }),
+  );
+
+  const candidateTerms: string[] = [];
+  for (const topicWords of topicCandidates) {
+    const topicLimit = 1 + Math.floor(Math.random() * 2);
+    let topicCount = 0;
+    for (const term of topicWords) {
+      const key = normalizeDictionaryTerm(term);
+      const prefix = getDictionaryTermPrefix(term);
+      if (
+        !key ||
+        !prefix ||
+        knownTerms.has(key) ||
+        selectedPrefixes.has(prefix)
+      ) {
+        continue;
+      }
+
       knownTerms.add(key);
-      return true;
-    })
-    .slice(0, ONLINE_CANDIDATE_LIMIT);
+      selectedPrefixes.add(prefix);
+      candidateTerms.push(term);
+      topicCount += 1;
+      if (
+        topicCount >= topicLimit ||
+        candidateTerms.length >= ONLINE_CANDIDATE_LIMIT
+      ) {
+        break;
+      }
+    }
+    if (candidateTerms.length >= ONLINE_CANDIDATE_LIMIT) {
+      break;
+    }
+  }
 
   const fetchedEntries: LexiEntry[] = [];
   for (
@@ -129,7 +240,7 @@ async function fetchOnlineFeedEntries(
     const results = await Promise.all(
       terms.map(async (term) => {
         try {
-          return await fetchDictionaryEntry(term, signal);
+          return await fetchDictionaryEntry(term, signal, { persist: false });
         } catch (error) {
           console.error(`Could not fetch the definition for "${term}".`, error);
           return null;
@@ -536,27 +647,31 @@ export default function FeedView({
       timedOut = true;
       controller.abort();
     }, 20_000);
-    const getExcludedEntryIds = () => {
+    const getRecentlyShownEntries = () => {
       const scroller = scrollerRef.current;
       const visibleIndex =
         scopeRef.current === "for-you" && scroller?.clientHeight
           ? Math.round(scroller.scrollTop / scroller.clientHeight)
           : forYouPosition.current.activeIndex;
       const lastShownIndex = Math.min(visibleIndex, feedItems.length - 1);
+      return feedItems
+        .slice(Math.max(0, lastShownIndex - 24), lastShownIndex + 1)
+        .map((item) => item.entry);
+    };
+    const getExcludedEntryIds = () => {
       const excluded = new Set(
         feedItems.map((item) => item.entry.id),
       );
-      for (const id of feedItems
-        .slice(Math.max(0, lastShownIndex - 24), lastShownIndex + 1)
-        .map((item) => item.entry.id)) {
-        excluded.add(id);
+      for (const entry of getRecentlyShownEntries()) {
+        excluded.add(entry.id);
       }
       return excluded;
     };
     const queuedTerms = new Set(
-      feedItems.map((item) => item.entry.term.trim().toLowerCase()),
+      feedItems.map((item) => normalizeDictionaryTerm(item.entry.term)),
     );
     let nextEntries: LexiEntry[] = [];
+    let onlineEntriesPersisted = false;
     let failureMessage: string | null = null;
     let droppedCount = 0;
     let restoreAfterAppend: { activeIndex: number; scrollTop: number } | null =
@@ -567,33 +682,34 @@ export default function FeedView({
         navigator.onLine &&
         (type === "all" || type === "word")
       ) {
-        const topic =
-          feedItems[activeIndex]?.entry.term ??
-          feedItems[feedItems.length - 3]?.entry.term;
-        if (topic) {
-          try {
-            nextEntries = await fetchOnlineFeedEntries(
-              topic,
-              queuedTerms,
-              controller.signal,
-            );
-            const excludedEntryIds = getExcludedEntryIds();
-            nextEntries = nextEntries.filter(
-              (entry) => !excludedEntryIds.has(entry.id),
-            );
-            if (nextEntries.length === 0) {
-              throw new Error("No new dictionary entries were found online.");
-            }
-            await upsertEntries(nextEntries);
-          } catch (error) {
-            console.error(
-              "Could not load online For You words; using local cards.",
-              error,
-            );
-            failureMessage = timedOut
-              ? "The word search timed out."
-              : "Couldn’t load more online words.";
+        try {
+          nextEntries = await fetchOnlineFeedEntries(
+            queuedTerms,
+            getRecentlyShownEntries(),
+            controller.signal,
+          );
+          const recentEntries = getRecentlyShownEntries();
+          const excludedEntryIds = getExcludedEntryIds();
+          nextEntries = selectDiverseFeedEntries(
+            nextEntries.filter((entry) => !excludedEntryIds.has(entry.id)),
+            recentEntries,
+            FEED_BATCH_SIZE,
+          );
+          if (nextEntries.length === 0) {
+            throw new Error("No new dictionary entries were found online.");
           }
+          await upsertEntries(nextEntries);
+          await cacheDictionaryEntries(nextEntries);
+          onlineEntriesPersisted = true;
+        } catch (error) {
+          console.error(
+            "Could not load online For You words; using local cards.",
+            error,
+          );
+          nextEntries = [];
+          failureMessage = timedOut
+            ? "The word search timed out."
+            : "Couldn’t load more online words.";
         }
       }
 
@@ -615,6 +731,13 @@ export default function FeedView({
         uniqueBatchIds.add(entry.id);
         return true;
       });
+      if (!onlineEntriesPersisted) {
+        nextEntries = selectDiverseFeedEntries(
+          nextEntries,
+          getRecentlyShownEntries(),
+          FEED_BATCH_SIZE,
+        );
+      }
     } catch (localError) {
       console.error("Could not build a local For You batch.", localError);
       failureMessage = "Couldn’t load more words.";
@@ -730,7 +853,6 @@ export default function FeedView({
       });
     }
   }, [
-    activeIndex,
     cards,
     currentSession,
     entries,
