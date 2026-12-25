@@ -1,9 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { Download, FileUp, Save, Volume2 } from "lucide-react";
+import { Database, Download, FileUp, Save, Trash2, Volume2 } from "lucide-react";
 import type { Card } from "ts-fsrs";
 import { useAppData } from "./AppDataContext";
-import { db } from "../db/database";
+import {
+  cleanupCachedOnlineEntries,
+  db,
+  resetDatabase as resetDatabaseStorage,
+} from "../db/database";
 import { speakText } from "../services/tts";
 import type {
   DictionaryCache,
@@ -20,6 +24,10 @@ import type {
 
 const defaultMix: FeedMixRatios = { new: 60, due: 30, refresh: 10 };
 const defaultTts: TtsPreferences = { language: "en-US", rate: 1 };
+
+interface StatsViewProps {
+  onResetFeedState: () => void;
+}
 
 interface BackupPayload {
   schemaVersion: 1;
@@ -267,7 +275,7 @@ function adjustMix(
   };
 }
 
-export default function StatsView() {
+export default function StatsView({ onResetFeedState }: StatsViewProps) {
   const { entries, cards, settings, now, refreshData } = useAppData();
   const [mix, setMix] = useState(() =>
     readMix(settings.find((setting) => setting.key === "feedMix")?.value),
@@ -279,7 +287,31 @@ export default function StatsView() {
   const [ttsDirty, setTtsDirty] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [storageMessage, setStorageMessage] = useState<string | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [resetPending, setResetPending] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const storageMessageTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (storageMessageTimer.current !== null) {
+        window.clearTimeout(storageMessageTimer.current);
+      }
+    },
+    [],
+  );
+
+  const showStorageMessage = (text: string) => {
+    setStorageMessage(text);
+    if (storageMessageTimer.current !== null) {
+      window.clearTimeout(storageMessageTimer.current);
+    }
+    storageMessageTimer.current = window.setTimeout(() => {
+      setStorageMessage(null);
+      storageMessageTimer.current = null;
+    }, 4_000);
+  };
 
   const masteredCount = cards.filter((card) => card.mastered).length;
   const activeCount = cards.filter((card) => card.saved && !card.mastered).length;
@@ -312,6 +344,53 @@ export default function StatsView() {
       setError(
         reason instanceof Error ? reason.message : "Could not save settings.",
       );
+    }
+  };
+
+  const cleanUpCache = async () => {
+    setStorageBusy(true);
+    setError(null);
+    setMessage(null);
+    setStorageMessage(null);
+    try {
+      const removedCount = await cleanupCachedOnlineEntries();
+      await refreshData();
+      showStorageMessage(`Removed ${removedCount} cached words.`);
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not clean up cached words.",
+      );
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const resetEverything = async () => {
+    setStorageBusy(true);
+    setError(null);
+    setMessage(null);
+    setStorageMessage(null);
+    try {
+      await resetDatabaseStorage();
+      setMix(defaultMix);
+      setTts(defaultTts);
+      setMixDirty(false);
+      setTtsDirty(false);
+      setResetPending(false);
+      try {
+        await refreshData();
+      } finally {
+        onResetFeedState();
+      }
+      showStorageMessage("Database reset. Starter words restored.");
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not reset the database.",
+      );
+    } finally {
+      setStorageBusy(false);
     }
   };
 
@@ -595,6 +674,65 @@ export default function StatsView() {
         <p className="backup-note">
           Import merges records and replaces matching IDs. Local records not in the file stay on this device.
         </p>
+      </section>
+
+      <section className="settings-section storage-section">
+        <div className="settings-heading">
+          <div>
+            <h2>Database &amp; Storage</h2>
+            <p>Remove unused online words or reset this device’s local data.</p>
+          </div>
+        </div>
+        <div className="storage-actions">
+          <button
+            type="button"
+            disabled={storageBusy || resetPending}
+            onClick={() => void cleanUpCache()}
+          >
+            <Trash2 size={16} />
+            {storageBusy && !resetPending ? "Working..." : "Clean Up Cache"}
+          </button>
+          {!resetPending ? (
+            <button
+              className="storage-reset-button"
+              type="button"
+              disabled={storageBusy}
+              onClick={() => {
+                setResetPending(true);
+                setStorageMessage(null);
+              }}
+            >
+              <Database size={16} />
+              Reset Database
+            </button>
+          ) : (
+            <div className="storage-reset-confirmation" role="alert">
+              <p>Reset all progress and cached words? This cannot be undone.</p>
+              <div>
+                <button
+                  type="button"
+                  disabled={storageBusy}
+                  onClick={() => setResetPending(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="storage-reset-button"
+                  type="button"
+                  disabled={storageBusy}
+                  onClick={() => void resetEverything()}
+                >
+                  {storageBusy ? "Resetting..." : "Reset Everything"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+        {storageMessage && (
+          <p className="settings-message" role="status">
+            {storageMessage}
+          </p>
+        )}
       </section>
 
       {message && (

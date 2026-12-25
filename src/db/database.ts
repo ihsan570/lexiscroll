@@ -199,6 +199,84 @@ export async function seedDatabase(): Promise<void> {
   }
 }
 
+export async function cleanupCachedOnlineEntries(): Promise<number> {
+  return db.transaction(
+    "rw",
+    db.entries,
+    db.cards,
+    db.dictionaryCache,
+    db.personalNotes,
+    async () => {
+      const onlineEntries = await db.entries
+        .where("source")
+        .equals("api")
+        .toArray();
+      const ids = onlineEntries.map((entry) => entry.id);
+      if (ids.length === 0) {
+        return 0;
+      }
+
+      const [cards, notes] = await Promise.all([
+        db.cards.bulkGet(ids),
+        db.personalNotes.bulkGet(ids),
+      ]);
+      const removableIds = onlineEntries.flatMap((entry, index) => {
+        const card = cards[index];
+        const hasProgress =
+          card?.saved ||
+          card?.mastered ||
+          (card !== undefined && card.reviewCount !== 0) ||
+          (card?.fsrsCard.reps ?? 0) !== 0 ||
+          notes[index] !== undefined;
+        return hasProgress ? [] : [entry.id];
+      });
+      if (removableIds.length === 0) {
+        return 0;
+      }
+
+      const removableIdSet = new Set(removableIds);
+      const cacheTerms = (await db.dictionaryCache.toArray())
+        .filter((cache) => removableIdSet.has(cache.entry.id))
+        .map((cache) => cache.term);
+      await Promise.all([
+        db.entries.bulkDelete(removableIds),
+        db.cards.bulkDelete(removableIds),
+        db.dictionaryCache.bulkDelete(cacheTerms),
+      ]);
+      return removableIds.length;
+    },
+  );
+}
+
+export async function resetDatabase(): Promise<void> {
+  const starterEntries = starterDeck as LexiEntry[];
+  await db.transaction(
+    "rw",
+    [
+      db.entries,
+      db.cards,
+      db.dictionaryCache,
+      db.personalNotes,
+      db.settings,
+      db.searchHistory,
+    ],
+    async () => {
+      await Promise.all([
+        db.entries.clear(),
+        db.cards.clear(),
+        db.dictionaryCache.clear(),
+        db.personalNotes.clear(),
+        db.settings.clear(),
+        db.searchHistory.clear(),
+      ]);
+      await db.entries.bulkPut(starterEntries);
+      await db.cards.bulkPut(
+        starterEntries.map((entry) => createDefaultLexiCard(entry.id)),
+      );
+    },
+  );
+}
+
 export async function ensureLexiCard(
   entryId: string,
 ): Promise<LexiCard> {

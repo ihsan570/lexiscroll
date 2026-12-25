@@ -69,21 +69,26 @@ async function loadEntriesByRank(): Promise<LexiEntry[]> {
 interface TabPanelProps {
   tab: AppTab;
   forYouState: FeedPersistentState | null;
+  dataResetVersion: number;
   onForYouStateChange: (
     state: FeedPersistentState,
     persistImmediately?: boolean,
   ) => void;
+  onResetFeedState: () => void;
 }
 
 function TabPanel({
   tab,
   forYouState,
+  dataResetVersion,
   onForYouStateChange,
+  onResetFeedState,
 }: TabPanelProps) {
   switch (tab) {
     case "feed":
       return (
         <FeedView
+          key={dataResetVersion}
           filter={{ scope: "for-you" }}
           persistedForYouState={forYouState}
           onForYouStateChange={onForYouStateChange}
@@ -92,11 +97,11 @@ function TabPanel({
     case "quiz":
       return <QuizView />;
     case "explore":
-      return <ExploreView />;
+      return <ExploreView resetVersion={dataResetVersion} />;
     case "library":
       return <LibraryView />;
     case "stats":
-      return <StatsView />;
+      return <StatsView onResetFeedState={onResetFeedState} />;
   }
 }
 
@@ -116,6 +121,7 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [forYouFeedState, setForYouFeedState] =
     useState<FeedPersistentState | null>(null);
+  const [dataResetVersion, setDataResetVersion] = useState(0);
   const forYouFeedStateRef = useRef<FeedPersistentState | null>(null);
   useLayoutEffect(() => {
     activeTabRef.current = activeTab;
@@ -161,6 +167,11 @@ function App() {
     },
     [],
   );
+  const resetFeedState = useCallback(() => {
+    forYouFeedStateRef.current = null;
+    setForYouFeedState(null);
+    setDataResetVersion((version) => version + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -326,7 +337,9 @@ function App() {
                   <TabPanel
                     tab={tab}
                     forYouState={forYouFeedState}
+                    dataResetVersion={dataResetVersion}
                     onForYouStateChange={persistForYouState}
+                    onResetFeedState={resetFeedState}
                   />
                 </div>
               ))

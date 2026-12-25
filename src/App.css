@@ -2217,7 +2217,8 @@
 }
 
 .settings-save,
-.backup-actions button {
+.backup-actions button,
+.storage-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2240,6 +2241,58 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.storage-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.storage-reset-confirmation {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 12px;
+}
+
+.storage-reset-confirmation p {
+  margin: 0;
+  color: #e4e4e7;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.storage-reset-confirmation > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.storage-reset-button {
+  color: #fff !important;
+  background: #991b1b !important;
+  border: 1px solid #b91c1c !important;
+}
+
+.storage-reset-confirmation > div button:first-child {
+  color: #e4e4e7;
+  background: #27272a;
+  border: 1px solid #3f3f46;
+}
+
+.storage-reset-confirmation > div button {
+  min-height: 36px;
+  padding: 8px 11px;
+  font-size: 10px;
+}
+
+.storage-actions button:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .backup-actions button:last-of-type {
@@ -3592,7 +3645,8 @@
 
 .tts-test-button,
 .settings-save,
-.backup-actions button {
+.backup-actions button,
+.storage-actions button {
   color: #09090b;
   background: #f4f4f5;
   border-radius: 12px;
@@ -3619,6 +3673,23 @@
 
 .settings-message {
   color: #34d399;
+}
+
+.storage-reset-confirmation {
+  background: #18181b;
+  border-color: #3f3f46;
+}
+
+.storage-reset-button {
+  color: #fff !important;
+  background: #991b1b !important;
+  border-color: #b91c1c !important;
+}
+
+.storage-reset-confirmation > div button:first-child {
+  color: #e4e4e7;
+  background: #27272a;
+  border-color: #3f3f46;
 }
 
 .youglish-sheet {

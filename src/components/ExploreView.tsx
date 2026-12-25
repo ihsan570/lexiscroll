@@ -28,6 +28,10 @@ const exploreCategories = [
 ];
 const collectionLabels = ["Rare Gems", "Everyday Spoken", "Formal", "Business"];
 
+interface ExploreViewProps {
+  resetVersion: number;
+}
+
 function getWordOfDay(entries: LexiEntry[]): LexiEntry | undefined {
   if (entries.length === 0) {
     return undefined;
@@ -41,7 +45,7 @@ function getWordOfDay(entries: LexiEntry[]): LexiEntry | undefined {
   return entries[hash % entries.length];
 }
 
-export default function ExploreView() {
+export default function ExploreView({ resetVersion }: ExploreViewProps) {
   const { entries, cards, refreshData, upsertEntries } = useAppData();
   const { openProfile } = useAppNavigation();
   const [query, setQuery] = useState("");
@@ -113,7 +117,7 @@ export default function ExploreView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [resetVersion]);
 
   useEffect(() => {
     const normalized = query.trim();
