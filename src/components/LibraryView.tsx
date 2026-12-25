@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { createEmptyCard, type Card } from "ts-fsrs";
 import { useAppData } from "./AppDataContext";
+import { useAppNavigation } from "./NavigationContext";
 import FeedView, { type FeedViewFilter } from "./FeedView";
 import { db } from "../db/database";
 import type { LexiEntry, LexiEntryType } from "../types/lexiscroll";
@@ -28,6 +29,7 @@ interface FeedLaunch {
 
 export default function LibraryView() {
   const { entries, cards, now, refreshData } = useAppData();
+  const { registerBackAction } = useAppNavigation();
   const [scope, setScope] = useState<LibraryScope>("saved");
   const [query, setQuery] = useState("");
   const [feedLaunch, setFeedLaunch] = useState<FeedLaunch | null>(null);
@@ -37,6 +39,20 @@ export default function LibraryView() {
   const [partOfSpeech, setPartOfSpeech] = useState("noun");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const addCardBackActionId = useId();
+  const closeAddCard = useCallback(() => {
+    if (!saving) {
+      setAdding(false);
+    }
+  }, [saving]);
+  useEffect(() => {
+    registerBackAction(
+      addCardBackActionId,
+      "modal",
+      adding ? closeAddCard : null,
+    );
+    return () => registerBackAction(addCardBackActionId, "modal", null);
+  }, [addCardBackActionId, adding, closeAddCard, registerBackAction]);
   const cardsByEntry = useMemo(
     () => new Map(cards.map((card) => [card.entryId, card])),
     [cards],

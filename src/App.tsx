@@ -1,10 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { App as CapApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import BottomNav from "./components/BottomNav";
 import {
   AppNavigationContext,
@@ -95,6 +98,11 @@ function TabPanel({
 function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("feed");
   const [profileStack, setProfileStack] = useState<string[]>([]);
+  const activeTabRef = useRef(activeTab);
+  const profileStackRef = useRef(profileStack);
+  const backActionsRef = useRef(
+    new Map<string, { priority: "clip" | "modal"; action: () => void }>(),
+  );
   const [entries, setEntries] = useState<LexiEntry[]>([]);
   const [cards, setCards] = useState<LexiCard[]>([]);
   const [settings, setSettings] = useState<LexiSetting[]>([]);
@@ -104,6 +112,10 @@ function App() {
   const [forYouFeedState, setForYouFeedState] =
     useState<FeedPersistentState | null>(null);
   const forYouFeedStateRef = useRef<FeedPersistentState | null>(null);
+  useLayoutEffect(() => {
+    activeTabRef.current = activeTab;
+    profileStackRef.current = profileStack;
+  }, [activeTab, profileStack]);
 
   const refreshData = useCallback(async () => {
     await seedDatabase();
@@ -189,11 +201,85 @@ function App() {
   const closeProfile = useCallback(() => {
     setProfileStack((current) => current.slice(0, -1));
   }, []);
+  const registerBackAction = useCallback(
+    (
+      id: string,
+      priority: "clip" | "modal",
+      action: (() => void) | null,
+    ) => {
+      if (action) {
+        backActionsRef.current.set(id, { priority, action });
+      } else {
+        backActionsRef.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) {
+      return;
+    }
+
+    let disposed = false;
+    let listener: { remove: () => Promise<void> } | null = null;
+    CapApp.addListener("backButton", () => {
+      const actions = Array.from(backActionsRef.current.values());
+      for (let index = actions.length - 1; index >= 0; index -= 1) {
+        if (actions[index].priority === "clip") {
+          actions[index].action();
+          return;
+        }
+      }
+
+      if (profileStackRef.current.length > 0) {
+        closeProfile();
+        return;
+      }
+
+      for (let index = actions.length - 1; index >= 0; index -= 1) {
+        if (actions[index].priority === "modal") {
+          actions[index].action();
+          return;
+        }
+      }
+
+      if (activeTabRef.current !== "feed") {
+        navigateToTab("feed");
+        return;
+      }
+
+      void CapApp.exitApp();
+    })
+      .then((registeredListener) => {
+        if (disposed) {
+          void registeredListener.remove();
+        } else {
+          listener = registeredListener;
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("Could not register the native back button listener.", error);
+      });
+
+    return () => {
+      disposed = true;
+      if (listener) {
+        void listener.remove();
+      }
+    };
+  }, [closeProfile, navigateToTab]);
 
   const profileId = profileStack[profileStack.length - 1] ?? null;
   const navigation = useMemo(
-    () => ({ activeTab, navigateToTab, openProfile, closeProfile }),
-    [activeTab, navigateToTab, openProfile, closeProfile],
+    () => ({
+      activeTab,
+      navigateToTab,
+      openProfile,
+      closeProfile,
+      registerBackAction,
+    }),
+    [activeTab, navigateToTab, openProfile, closeProfile, registerBackAction],
   );
   const data = useMemo(
     () => ({

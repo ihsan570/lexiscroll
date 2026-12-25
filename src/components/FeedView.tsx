@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -310,7 +317,12 @@ export default function FeedView({
   persistedForYouState,
   onForYouStateChange,
 }: FeedViewProps) {
-  const { activeTab, openProfile, navigateToTab } = useAppNavigation();
+  const {
+    activeTab,
+    openProfile,
+    navigateToTab,
+    registerBackAction,
+  } = useAppNavigation();
   const { entries, cards, settings, refreshData, upsertEntries } = useAppData();
   const savedFeedState =
     onBack || filter.initialEntryId ? null : persistedForYouState;
@@ -331,6 +343,7 @@ export default function FeedView({
     savedFeedState?.activeIndex ?? 0,
   );
   const [clipTerm, setClipTerm] = useState<string | null>(null);
+  const clipBackActionId = useId();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [appendError, setAppendError] = useState<string | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -350,6 +363,16 @@ export default function FeedView({
   const lastAutoPronounced = useRef<string | null>(null);
   const batchIndex = useRef(1);
   const isAppending = useRef(false);
+  const closeClip = useCallback(() => setClipTerm(null), []);
+
+  useEffect(() => {
+    registerBackAction(
+      clipBackActionId,
+      "clip",
+      clipTerm === null ? null : closeClip,
+    );
+    return () => registerBackAction(clipBackActionId, "clip", null);
+  }, [clipBackActionId, clipTerm, closeClip, registerBackAction]);
   const feedMixValue = settings.find((setting) => setting.key === "feedMix")?.value;
   const ratios = useMemo(
     () => getFeedMix(feedMixValue),
@@ -1225,7 +1248,7 @@ export default function FeedView({
       </div>
 
       {clipTerm && (
-        <YouGlishSheet term={clipTerm} onClose={() => setClipTerm(null)} />
+        <YouGlishSheet term={clipTerm} onClose={closeClip} />
       )}
       {scope !== "for-you" && feedItems.length > 0 && (
         <span className="feed-active-index" aria-live="polite">

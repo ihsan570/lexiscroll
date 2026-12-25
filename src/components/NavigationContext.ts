@@ -7,6 +7,11 @@ export interface AppNavigation {
   navigateToTab: (tab: AppTab) => void;
   openProfile: (entryId: string) => void;
   closeProfile: () => void;
+  registerBackAction: (
+    id: string,
+    priority: "clip" | "modal",
+    action: (() => void) | null,
+  ) => void;
 }
 
 export const AppNavigationContext = createContext<AppNavigation | null>(null);
