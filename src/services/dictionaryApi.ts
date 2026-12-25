@@ -1,5 +1,4 @@
-import { createEmptyCard, type Card } from "ts-fsrs";
-import { db } from "../db/database";
+import { db, upsertLexiEntries } from "../db/database";
 import type { LexiEntry, WordMeaning } from "../types/lexiscroll";
 
 interface FreeDictionaryDefinition {
@@ -22,6 +21,150 @@ interface FreeDictionaryResponse {
   phonetic?: string;
   phonetics?: Array<{ text?: string }>;
   meanings: FreeDictionaryMeaning[];
+}
+
+interface DatamuseResult {
+  word: string;
+  tags?: string[];
+}
+
+function isDatamuseResult(value: unknown): value is DatamuseResult {
+  if (typeof value !== "object" || value === null || !("word" in value)) {
+    return false;
+  }
+  return (
+    typeof value.word === "string" &&
+    (!("tags" in value) ||
+      (Array.isArray(value.tags) &&
+        value.tags.every((tag) => typeof tag === "string")))
+  );
+}
+
+async function fetchDatamuseResults(
+  url: string,
+  signal?: AbortSignal,
+): Promise<DatamuseResult[]> {
+  const controller = new AbortController();
+  const abortRequest = () => controller.abort();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 5_000);
+
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", abortRequest, { once: true });
+  }
+
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`Datamuse lookup failed with HTTP ${response.status}.`);
+    }
+
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) {
+      throw new Error("Datamuse returned an invalid response.");
+    }
+    return payload.filter(isDatamuseResult);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      if (signal?.aborted) {
+        throw new Error("Datamuse lookup was cancelled.");
+      }
+      if (timedOut) {
+        throw new Error("Datamuse lookup timed out after 5 seconds.");
+      }
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortRequest);
+  }
+}
+
+function uniqueRelatedTerms(terms: string[], entryTerm: string): string[] {
+  const excluded = entryTerm.trim().toLowerCase();
+  const unique = new Map<string, string>();
+  for (const candidate of terms) {
+    const term = candidate.trim();
+    const key = term.toLowerCase();
+    if (key && key !== excluded && !unique.has(key)) {
+      unique.set(key, term);
+    }
+  }
+  return [...unique.values()].slice(0, 8);
+}
+
+export async function enrichDictionaryEntry(
+  entry: LexiEntry,
+  signal?: AbortSignal,
+): Promise<LexiEntry> {
+  if (entry.source !== "api") {
+    return entry;
+  }
+
+  const currentRelated = uniqueRelatedTerms(entry.related ?? [], entry.term);
+  const needsRelated = currentRelated.length < 3;
+  const needsFrequency = entry.frequencyRank == null;
+  if (!needsRelated && !needsFrequency) {
+    return entry;
+  }
+
+  const relatedUrl =
+    `https://api.datamuse.com/words?ml=${encodeURIComponent(entry.term)}&max=8`;
+  const frequencyUrl =
+    `https://api.datamuse.com/words?sp=${encodeURIComponent(entry.term)}&md=f&max=1`;
+  const [relatedResults, frequencyResults] = await Promise.all([
+    needsRelated
+      ? fetchDatamuseResults(relatedUrl, signal).catch((error: unknown) => {
+          if (signal?.aborted) {
+            throw error;
+          }
+          console.error(`Could not fetch related terms for "${entry.term}".`, error);
+          return [];
+        })
+      : Promise.resolve([]),
+    needsFrequency
+      ? fetchDatamuseResults(frequencyUrl, signal).catch((error: unknown) => {
+          if (signal?.aborted) {
+            throw error;
+          }
+          console.error(`Could not fetch frequency for "${entry.term}".`, error);
+          return [];
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const related = needsRelated
+    ? uniqueRelatedTerms(
+        [...currentRelated, ...relatedResults.map((result) => result.word)],
+        entry.term,
+      )
+    : currentRelated;
+  const frequencyTag = frequencyResults[0]?.tags?.find((tag) =>
+    /^f:\d+(?:\.\d+)?$/i.test(tag),
+  );
+  const frequencyRank =
+    frequencyTag === undefined
+      ? entry.frequencyRank
+      : Number(frequencyTag.slice(2));
+  const relatedChanged =
+    needsRelated &&
+    (related.length !== (entry.related?.length ?? 0) ||
+      related.some((term, index) => term !== entry.related?.[index]));
+  const frequencyChanged =
+    entry.frequencyRank == null && frequencyRank !== undefined;
+
+  return relatedChanged || frequencyChanged
+    ? {
+        ...entry,
+        ...(needsRelated ? { related } : {}),
+        ...(frequencyChanged ? { frequencyRank } : {}),
+      }
+    : entry;
 }
 
 function isFreeDictionaryResponse(
@@ -116,7 +259,16 @@ export async function fetchDictionaryEntry(
 
   const cached = await db.dictionaryCache.get(normalizedTerm);
   if (cached) {
-    return cached.entry;
+    const entry = await enrichDictionaryEntry(cached.entry, signal);
+    await upsertLexiEntries([entry]);
+    if (entry !== cached.entry) {
+      await db.dictionaryCache.put({
+        ...cached,
+        entry,
+        cachedAt: Date.now(),
+      });
+    }
+    return entry;
   }
 
   const bundled = await db.entries.where("term").equals(normalizedTerm).first();
@@ -139,7 +291,12 @@ export async function fetchDictionaryEntry(
     definitions: meaning.definitions.map((definition) => ({
       definition: definition.definition,
       example: definition.example,
-      synonyms: definition.synonyms ?? meaning.synonyms,
+      synonyms: [
+        ...new Set([
+          ...(definition.synonyms ?? []),
+          ...(meaning.synonyms ?? []),
+        ]),
+      ],
     })),
   }));
 
@@ -151,6 +308,16 @@ export async function fetchDictionaryEntry(
 
   const phonetic =
     first.phonetic ?? first.phonetics?.find((item) => item.text)?.text;
+  const relatedTerms = new Map<string, string>();
+  for (const synonym of meanings.flatMap((meaning) =>
+    meaning.definitions.flatMap((definition) => definition.synonyms ?? []),
+  )) {
+    const term = synonym.trim();
+    const key = term.toLowerCase();
+    if (key && !relatedTerms.has(key)) {
+      relatedTerms.set(key, term);
+    }
+  }
 
   const entry: LexiEntry = {
     id: `api-${normalizedTerm}`,
@@ -164,36 +331,26 @@ export async function fetchDictionaryEntry(
       .flatMap((meaning) => meaning.definitions.map((item) => item.example))
       .filter((example): example is string => Boolean(example)),
     tags: [],
-    related: meanings.flatMap((meaning) =>
-      meaning.definitions.flatMap((item) => item.synonyms ?? []),
-    ).slice(0, 12),
+    related: [...relatedTerms.values()].slice(0, 8),
     source: "api",
   };
 
-  await db.transaction(
-    "rw",
-    db.entries,
-    db.cards,
-    db.dictionaryCache,
-    async () => {
-    await db.entries.put(entry);
-    if (!(await db.cards.get(entry.id))) {
-      await db.cards.add({
-        entryId: entry.id,
-        fsrsCard: createEmptyCard(new Date()) as Card,
-        saved: false,
-        mastered: false,
-        reviewCount: 0,
-        updatedAt: Date.now(),
-      });
-    }
+  await upsertLexiEntries([entry]);
+  await db.dictionaryCache.put({
+    term: normalizedTerm,
+    entry,
+    cachedAt: Date.now(),
+  });
+
+  const enrichedEntry = await enrichDictionaryEntry(entry, signal);
+  if (enrichedEntry !== entry) {
+    await upsertLexiEntries([enrichedEntry]);
     await db.dictionaryCache.put({
       term: normalizedTerm,
-      entry,
+      entry: enrichedEntry,
       cachedAt: Date.now(),
     });
-    },
-  );
+  }
 
-  return entry;
+  return enrichedEntry;
 }

@@ -8,6 +8,8 @@ export interface FeedFilter {
     due: number;
     refresh: number;
   };
+  batchSize?: number;
+  excludeEntryIds?: ReadonlySet<string>;
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -19,11 +21,123 @@ function shuffle<T>(items: T[]): T[] {
   return result;
 }
 
-function takeIds(
-  entries: LexiEntry[],
+function getBatchCounts(
   count: number,
+  ratios: NonNullable<FeedFilter["ratios"]>,
+): { new: number; due: number; refresh: number } {
+  const total = ratios.new + ratios.due + ratios.refresh;
+  if (total <= 0) {
+    return { new: 0, due: 0, refresh: 0 };
+  }
+
+  const exact = {
+    new: (count * ratios.new) / total,
+    due: (count * ratios.due) / total,
+    refresh: (count * ratios.refresh) / total,
+  };
+  const result = {
+    new: Math.floor(exact.new),
+    due: Math.floor(exact.due),
+    refresh: Math.floor(exact.refresh),
+  };
+  let remainder = count - result.new - result.due - result.refresh;
+  const byRemainder = (Object.keys(exact) as Array<keyof typeof exact>).sort(
+    (left, right) =>
+      exact[right] - Math.floor(exact[right]) -
+      (exact[left] - Math.floor(exact[left])),
+  );
+  for (let index = 0; remainder > 0; index += 1, remainder -= 1) {
+    result[byRemainder[index % byRemainder.length]] += 1;
+  }
+  return result;
+}
+
+function buildForYouBatch(
+  entries: LexiEntry[],
+  cardsByEntry: Map<string, LexiCard>,
+  filter: FeedFilter,
 ): LexiEntry[] {
-  return entries.slice(0, Math.max(0, count));
+  const ratios = filter.ratios ?? { new: 60, due: 30, refresh: 10 };
+  const totalRatio = ratios.new + ratios.due + ratios.refresh;
+  const excluded = filter.excludeEntryIds ?? new Set<string>();
+  const eligible = entries.filter(
+    (entry) =>
+      !excluded.has(entry.id) &&
+      !cardsByEntry.get(entry.id)?.mastered,
+  );
+  if (eligible.length === 0) {
+    return [];
+  }
+
+  const targetCount = Math.min(
+    eligible.length,
+    Math.max(1, Math.floor(filter.batchSize ?? 10)),
+  );
+  const newEntries = shuffle(
+    eligible.filter((entry) => {
+      const card = cardsByEntry.get(entry.id);
+      return !card || card.reviewCount === 0;
+    }),
+  );
+  const dueEntries = eligible
+    .filter((entry) => {
+      const card = cardsByEntry.get(entry.id);
+      return Boolean(
+        card &&
+          card.reviewCount > 0 &&
+          card.fsrsCard.due.getTime() <= Date.now(),
+      );
+    })
+    .sort(
+      (a, b) =>
+        (cardsByEntry.get(a.id)?.fsrsCard.due.getTime() ?? 0) -
+        (cardsByEntry.get(b.id)?.fsrsCard.due.getTime() ?? 0),
+    );
+  const refreshers = shuffle(
+    eligible.filter((entry) => {
+      const card = cardsByEntry.get(entry.id);
+      return (
+        card !== undefined &&
+        card.reviewCount > 0 &&
+        card.fsrsCard.due.getTime() > Date.now()
+      );
+    }),
+  );
+  const counts = getBatchCounts(
+    targetCount,
+    totalRatio > 0 ? ratios : { new: 60, due: 30, refresh: 10 },
+  );
+  const selected: LexiEntry[] = [];
+  const selectedIds = new Set<string>();
+  const take = (pool: LexiEntry[], count: number) => {
+    for (const entry of pool) {
+      if (selected.length >= targetCount || selectedIds.has(entry.id)) {
+        continue;
+      }
+      if (count <= 0) {
+        break;
+      }
+      selected.push(entry);
+      selectedIds.add(entry.id);
+      count -= 1;
+    }
+  };
+
+  take(dueEntries, counts.due);
+  take(newEntries, counts.new);
+  take(refreshers, counts.refresh);
+
+  for (const entry of [...dueEntries, ...newEntries, ...refreshers]) {
+    if (selected.length >= targetCount) {
+      break;
+    }
+    if (!selectedIds.has(entry.id)) {
+      selected.push(entry);
+      selectedIds.add(entry.id);
+    }
+  }
+
+  return selected;
 }
 
 export function buildFeedQueue(
@@ -58,61 +172,5 @@ export function buildFeedQueue(
       });
   }
 
-  const ratios = filter.ratios ?? { new: 60, due: 30, refresh: 10 };
-  const totalRatio = ratios.new + ratios.due + ratios.refresh;
-  const eligibleEntries = filteredEntries.filter(
-    (entry) => !cardsByEntry.get(entry.id)?.mastered,
-  );
-  const targetCount = eligibleEntries.length;
-
-  const newEntries = eligibleEntries
-    .filter((entry) => {
-      const card = cardsByEntry.get(entry.id);
-      return !card || card.reviewCount === 0;
-    })
-    .sort((a, b) => (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
-      (b.frequencyRank ?? Number.MAX_SAFE_INTEGER));
-
-  const dueEntries = eligibleEntries
-    .filter((entry) => {
-      const card = cardsByEntry.get(entry.id);
-      return card && card.reviewCount > 0 &&
-        card.fsrsCard.due.getTime() <= Date.now();
-    })
-    .sort((a, b) => {
-      const aDue = cardsByEntry.get(a.id)?.fsrsCard.due.getTime() ?? 0;
-      const bDue = cardsByEntry.get(b.id)?.fsrsCard.due.getTime() ?? 0;
-      return aDue - bDue;
-    });
-
-  const refreshers = shuffle(
-    eligibleEntries.filter((entry) => !newEntries.includes(entry) &&
-      !dueEntries.includes(entry) &&
-      !cardsByEntry.get(entry.id)?.mastered),
-  );
-
-  const newCount = totalRatio > 0
-    ? Math.round((targetCount * ratios.new) / totalRatio)
-    : 0;
-  const dueCount = totalRatio > 0
-    ? Math.round((targetCount * ratios.due) / totalRatio)
-    : 0;
-  const refreshCount = totalRatio > 0
-    ? Math.max(0, targetCount - newCount - dueCount)
-    : 0;
-
-  const queue = [
-    ...takeIds(newEntries, newCount),
-    ...takeIds(dueEntries, dueCount),
-    ...takeIds(refreshers, refreshCount),
-  ];
-
-  const selectedIds = new Set(queue.map((entry) => entry.id));
-  const remaining = eligibleEntries
-    .filter((entry) => !selectedIds.has(entry.id))
-    .sort((a, b) => (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
-      (b.frequencyRank ?? Number.MAX_SAFE_INTEGER));
-
-  queue.push(...takeIds(remaining, targetCount - queue.length));
-  return queue.slice(0, targetCount);
+  return buildForYouBatch(filteredEntries, cardsByEntry, filter);
 }

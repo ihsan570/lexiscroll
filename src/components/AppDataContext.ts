@@ -10,6 +10,7 @@ export interface AppData {
   cards: LexiCard[];
   settings: LexiSetting[];
   now: number;
+  upsertEntries: (entries: LexiEntry[]) => Promise<void>;
   refreshData: () => Promise<void>;
 }
 

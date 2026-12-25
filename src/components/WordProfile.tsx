@@ -9,11 +9,13 @@ import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
 import {
   db,
-  ensureLexiCard,
-  setLexiCardSaved,
+  toggleLexiCardSaved,
   toggleLexiCardMastered,
 } from "../db/database";
-import { fetchDictionaryEntry } from "../services/dictionaryApi";
+import {
+  enrichDictionaryEntry,
+  fetchDictionaryEntry,
+} from "../services/dictionaryApi";
 import { speakText } from "../services/tts";
 import type { LexiEntry } from "../types/lexiscroll";
 import YouGlishWidget from "./YouGlishWidget";
@@ -60,7 +62,7 @@ function getNextReview(card: ReturnType<typeof useAppData>["cards"][number] | un
 }
 
 export default function WordProfile({ id, onBack }: WordProfileProps) {
-  const { entries, cards, refreshData } = useAppData();
+  const { entries, cards, refreshData, upsertEntries } = useAppData();
   const { openProfile } = useAppNavigation();
   const lookupTerm = getLookupTerm(id);
   const contextualEntry =
@@ -190,6 +192,46 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
     };
   }, [entryId]);
 
+  useEffect(() => {
+    if (
+      !entry ||
+      entry.source !== "api" ||
+      !navigator.onLine ||
+      ((entry.related?.length ?? 0) >= 3 && entry.frequencyRank != null)
+    ) {
+      return;
+    }
+
+    let active = true;
+    const controller = new AbortController();
+    void enrichDictionaryEntry(entry, controller.signal)
+      .then(async (enrichedEntry) => {
+        if (!active || enrichedEntry === entry) {
+          return;
+        }
+
+        await upsertEntries([enrichedEntry]);
+        await db.dictionaryCache.put({
+          term: enrichedEntry.term.trim().toLowerCase(),
+          entry: enrichedEntry,
+          cachedAt: Date.now(),
+        });
+      })
+      .catch((error: unknown) => {
+        if (active && !controller.signal.aborted) {
+          console.error(
+            `Could not backfill Datamuse metadata for "${entry.term}".`,
+            error,
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [entry, upsertEntries]);
+
   if (!entry) {
     return (
       <section className="profile-page" aria-label="Word profile">
@@ -246,11 +288,10 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
 
   const runAction = async (action: "save" | "master") => {
     try {
-      await ensureLexiCard(entryId);
       if (action === "save") {
-        await setLexiCardSaved(entryId, !card?.saved);
+        await toggleLexiCardSaved(entry);
       } else {
-        await toggleLexiCardMastered(entryId);
+        await toggleLexiCardMastered(entry);
       }
       await refreshData();
       setActionError(null);
@@ -383,12 +424,22 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
 
           <div className="profile-stats">
             <div>
-              <span>Rank</span>
-              <strong>{entry.frequencyRank ? `#${entry.frequencyRank.toLocaleString()}` : "—"}</strong>
+              <span>{entry.source === "api" ? "Freq. / million" : "Rank"}</span>
+              <strong>
+                {entry.frequencyRank != null
+                  ? entry.source === "api"
+                    ? entry.frequencyRank.toLocaleString()
+                    : `#${entry.frequencyRank.toLocaleString()}`
+                  : entry.source === "api"
+                    ? "Web"
+                    : "—"}
+              </strong>
             </div>
             <div>
               <span>Reviewed</span>
-              <strong>{card?.reviewCount ?? 0}</strong>
+              <strong>
+                {card?.fsrsCard.reps ?? card?.reviewCount ?? 0}
+              </strong>
             </div>
             <div>
               <span>Next</span>

@@ -33,20 +33,35 @@ export class LexiScrollDatabase extends Dexie {
 
 export const db = new LexiScrollDatabase();
 
+function createDefaultLexiCard(entryId: string): LexiCard {
+  return {
+    entryId,
+    fsrsCard: createEmptyCard(new Date()) as Card,
+    saved: false,
+    mastered: false,
+    reviewCount: 0,
+    updatedAt: Date.now(),
+  };
+}
+
+async function getOrCreateLexiCard(entryId: string): Promise<LexiCard> {
+  const existing = await db.cards.get(entryId);
+  if (existing) {
+    return existing;
+  }
+
+  const card = createDefaultLexiCard(entryId);
+  await db.cards.put(card);
+  return card;
+}
+
 export async function seedDatabase(): Promise<void> {
   await db.entries.bulkPut(starterDeck as LexiEntry[]);
 
   const existingIds = new Set(await db.cards.toCollection().primaryKeys());
   const seedCards: LexiCard[] = (starterDeck as LexiEntry[])
     .filter((entry) => !existingIds.has(entry.id))
-    .map((entry) => ({
-      entryId: entry.id,
-      fsrsCard: createEmptyCard(new Date()) as Card,
-      saved: false,
-      mastered: false,
-      reviewCount: 0,
-      updatedAt: Date.now(),
-    }));
+    .map((entry) => createDefaultLexiCard(entry.id));
 
   if (seedCards.length > 0) {
     await db.cards.bulkPut(seedCards);
@@ -57,21 +72,18 @@ export async function ensureLexiCard(
   entryId: string,
 ): Promise<LexiCard> {
   return db.transaction("rw", db.cards, async () => {
-    const existing = await db.cards.get(entryId);
-    if (existing) {
-      return existing;
-    }
+    return getOrCreateLexiCard(entryId);
+  });
+}
 
-    const card: LexiCard = {
-      entryId,
-      fsrsCard: createEmptyCard(new Date()) as Card,
-      saved: false,
-      mastered: false,
-      reviewCount: 0,
-      updatedAt: Date.now(),
-    };
-    await db.cards.add(card);
-    return card;
+export async function upsertLexiEntries(
+  entries: LexiEntry[],
+): Promise<void> {
+  await db.transaction("rw", db.entries, db.cards, async () => {
+    for (const entry of entries) {
+      await db.entries.put(entry);
+      await getOrCreateLexiCard(entry.id);
+    }
   });
 }
 
@@ -101,33 +113,28 @@ export async function gradeLexiCard(
   return updated;
 }
 
-export async function setLexiCardSaved(
-  entryId: string,
-  saved: boolean,
-): Promise<LexiCard | undefined> {
-  const card = await db.cards.get(entryId);
-  if (!card) {
-    return undefined;
-  }
-
-  const updated: LexiCard = {
-    ...card,
-    saved,
-    updatedAt: Date.now(),
-  };
-  await db.cards.put(updated);
-  return updated;
+export async function toggleLexiCardSaved(
+  entry: LexiEntry,
+): Promise<LexiCard> {
+  return db.transaction("rw", db.entries, db.cards, async () => {
+    await db.entries.put(entry);
+    const card = await getOrCreateLexiCard(entry.id);
+    const updated: LexiCard = {
+      ...card,
+      saved: !card.saved,
+      updatedAt: Date.now(),
+    };
+    await db.cards.put(updated);
+    return updated;
+  });
 }
 
 export async function toggleLexiCardMastered(
-  entryId: string,
-): Promise<LexiCard | undefined> {
-  return db.transaction("rw", db.cards, async () => {
-    const card = await db.cards.get(entryId);
-    if (!card) {
-      return undefined;
-    }
-
+  entry: LexiEntry,
+): Promise<LexiCard> {
+  return db.transaction("rw", db.entries, db.cards, async () => {
+    await db.entries.put(entry);
+    const card = await getOrCreateLexiCard(entry.id);
     const wasMastered = card.mastered;
     const updated: LexiCard = {
       ...card,

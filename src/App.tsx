@@ -16,7 +16,7 @@ import LibraryView from "./components/LibraryView";
 import QuizView from "./components/QuizView";
 import StatsView from "./components/StatsView";
 import WordProfile from "./components/WordProfile";
-import { db, seedDatabase } from "./db/database";
+import { db, seedDatabase, upsertLexiEntries } from "./db/database";
 import type {
   LexiCard,
   LexiEntry,
@@ -48,6 +48,15 @@ const tabCopy: Record<AppTab, { heading: string; description: string }> = {
 };
 const appTabs: AppTab[] = ["feed", "quiz", "explore", "library", "stats"];
 
+async function loadEntriesByRank(): Promise<LexiEntry[]> {
+  const loadedEntries = await db.entries.toArray();
+  return loadedEntries.sort(
+    (left, right) =>
+      (left.frequencyRank ?? Number.POSITIVE_INFINITY) -
+      (right.frequencyRank ?? Number.POSITIVE_INFINITY),
+  );
+}
+
 function TabPanel({ tab }: { tab: AppTab }) {
   switch (tab) {
     case "feed":
@@ -76,7 +85,7 @@ function App() {
   const refreshData = useCallback(async () => {
     await seedDatabase();
     const [loadedEntries, loadedCards, loadedSettings] = await Promise.all([
-      db.entries.orderBy("frequencyRank").toArray(),
+      loadEntriesByRank(),
       db.cards.toArray(),
       db.settings.toArray(),
     ]);
@@ -87,13 +96,20 @@ function App() {
     setDataReady(true);
     setLoadError(null);
   }, []);
+  const upsertEntries = useCallback(
+    async (newEntries: LexiEntry[]) => {
+      await upsertLexiEntries(newEntries);
+      await refreshData();
+    },
+    [refreshData],
+  );
 
   useEffect(() => {
     let active = true;
     seedDatabase()
       .then(() =>
         Promise.all([
-          db.entries.orderBy("frequencyRank").toArray(),
+          loadEntriesByRank(),
           db.cards.toArray(),
           db.settings.toArray(),
         ]),
@@ -138,8 +154,15 @@ function App() {
     [activeTab, navigateToTab, openProfile, closeProfile],
   );
   const data = useMemo(
-    () => ({ entries, cards, settings, now: dataNow, refreshData }),
-    [entries, cards, settings, dataNow, refreshData],
+    () => ({
+      entries,
+      cards,
+      settings,
+      now: dataNow,
+      upsertEntries,
+      refreshData,
+    }),
+    [entries, cards, settings, dataNow, upsertEntries, refreshData],
   );
   return (
     <AppNavigationContext.Provider value={navigation}>
