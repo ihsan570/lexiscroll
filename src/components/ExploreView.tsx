@@ -18,6 +18,18 @@ const statusLabels: Record<SearchSuggestion["status"], string> = {
   cloud: "Online",
 };
 
+const exploreCategories = [
+  "Trending",
+  "Words",
+  "Idioms",
+  "Phrasal Verbs",
+  "Rare Gems",
+  "Everyday Spoken",
+  "Formal",
+  "Business",
+];
+const collectionLabels = ["Rare Gems", "Everyday Spoken", "Formal", "Business"];
+
 function getWordOfDay(entries: LexiEntry[]): LexiEntry | undefined {
   if (entries.length === 0) {
     return undefined;
@@ -35,12 +47,33 @@ export default function ExploreView() {
   const { entries, cards, refreshData } = useAppData();
   const { openProfile } = useAppNavigation();
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("Trending");
   const [results, setResults] = useState<SearchSuggestion[]>([]);
   const [recent, setRecent] = useState<SearchHistoryItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openingTerm, setOpeningTerm] = useState<string | null>(null);
   const wordOfDay = useMemo(() => getWordOfDay(entries), [entries]);
+  const collections = useMemo(
+    () =>
+      collectionLabels
+        .map((label) => ({
+          label,
+          count: entries.filter((entry) => entry.tags.includes(label)).length,
+        }))
+        .filter((collection) => collection.count > 0),
+    [entries],
+  );
+  const discoveryEntries = useMemo(() => {
+    if (category === "Trending") {
+      return entries.slice(0, 8);
+    }
+    if (category === "Words" || category === "Idioms" || category === "Phrasal Verbs") {
+      const type = category === "Phrasal Verbs" ? "phrasal_verb" : category.slice(0, -1).toLowerCase();
+      return entries.filter((entry) => entry.type === type);
+    }
+    return entries.filter((entry) => entry.tags.includes(category));
+  }, [category, entries]);
 
   useEffect(() => {
     let active = true;
@@ -157,6 +190,24 @@ export default function ExploreView() {
           <span className="eyebrow">DISCOVER</span>
           <h1>Explore</h1>
         </div>
+      </header>
+
+      <div className="explore-search-row">
+        <label className="explore-search">
+          <Search size={18} />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setResults([]);
+              setError(null);
+            }}
+            placeholder="Search words, idioms, phrasal verbs"
+            aria-label="Search vocabulary"
+            autoComplete="off"
+          />
+        </label>
         <button
           className="explore-random"
           type="button"
@@ -165,23 +216,7 @@ export default function ExploreView() {
         >
           <Shuffle size={18} />
         </button>
-      </header>
-
-      <label className="explore-search">
-        <Search size={18} />
-        <input
-          type="search"
-          value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setResults([]);
-                setError(null);
-              }}
-          placeholder="Search words, idioms, phrasal verbs"
-          aria-label="Search vocabulary"
-          autoComplete="off"
-        />
-      </label>
+      </div>
 
       {error && (
         <p className="explore-error" role="alert">
@@ -209,7 +244,9 @@ export default function ExploreView() {
                 >
                   <span className="suggestion__body">
                     <strong>{suggestion.term}</strong>
-                    <span>{suggestion.type.replace("_", " ")}</span>
+                    <span data-entry-type={suggestion.type}>
+                      {suggestion.type.replace("_", " ")}
+                    </span>
                   </span>
                   <span
                     className={`suggestion-status suggestion-status--${suggestion.status}`}
@@ -236,6 +273,7 @@ export default function ExploreView() {
             <button
               type="button"
               className="word-of-day"
+              data-entry-type={wordOfDay.type}
               onClick={() => openProfile(wordOfDay.id)}
             >
               <span className="eyebrow">WORD OF THE DAY</span>
@@ -271,27 +309,80 @@ export default function ExploreView() {
             </section>
           )}
 
+          {collections.length > 0 && (
+            <section className="explore-collections" aria-label="Collections">
+              <div className="explore-section-heading">
+                <h2>Collections</h2>
+                <span>Curated from your deck</span>
+              </div>
+              <div className="explore-collections__rail">
+                {collections.map((collection) => (
+                  <button
+                    className="explore-collection-card"
+                    type="button"
+                    key={collection.label}
+                    onClick={() => setCategory(collection.label)}
+                  >
+                    <span className="eyebrow">COLLECTION</span>
+                    <strong>{collection.label}</strong>
+                    <span>{collection.count} {collection.count === 1 ? "entry" : "entries"}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="explore-categories" aria-label="Explore categories">
+            <div className="explore-section-heading">
+              <h2>Browse by category</h2>
+            </div>
+            <div className="explore-categories__rail">
+              {exploreCategories.map((item) => (
+                <button
+                  type="button"
+                  key={item}
+                  aria-pressed={category === item}
+                  className={category === item ? "is-active" : ""}
+                  onClick={() => setCategory(item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </section>
+
           <section className="explore-collection">
             <div className="explore-section-heading">
-              <h2>Explore the deck</h2>
-              <span>{entries.length} entries</span>
+              <h2>{category === "Trending" ? "Trending words" : category}</h2>
+              <span>{discoveryEntries.length} entries</span>
             </div>
             <div className="explore-grid">
-              {entries.map((entry) => (
+              {discoveryEntries.map((entry) => (
                 <button
                   type="button"
                   className="entry-card entry-card--compact"
+                  data-entry-type={entry.type}
                   key={entry.id}
                   onClick={() => openProfile(entry.id)}
                 >
-                  <span className="entry-card__type">
-                    {entry.type.replace("_", " ")}
+                  <span className="entry-card__meta">
+                    <span className="entry-card__type" data-entry-type={entry.type}>
+                      {entry.type.replace("_", " ")}
+                    </span>
+                    {entry.frequencyRank && (
+                      <span className="entry-card__rank">#{entry.frequencyRank.toLocaleString()}</span>
+                    )}
                   </span>
                   <span className="entry-card__term">{entry.term}</span>
                   <span className="entry-card__definition">{entry.definition}</span>
                 </button>
               ))}
             </div>
+            {discoveryEntries.length === 0 && (
+              <div className="explore-empty" role="status">
+                <p>No entries in this category yet.</p>
+              </div>
+            )}
           </section>
         </>
       )}

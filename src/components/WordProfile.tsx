@@ -330,7 +330,14 @@ export default function WordProfile({ id, onBack }: WordProfileProps) {
 
       <article className="profile-content">
         <div className="profile-intro">
-          <span className="entry-card__type">{entry.type.replace("_", " ")}</span>
+          <div className="profile-intro__pills">
+            <span className="entry-card__type" data-entry-type={entry.type}>
+              {entry.type.replace("_", " ")}
+            </span>
+            {entry.nuance && (
+              <span className="profile-nuance">{entry.nuance}</span>
+            )}
+          </div>
           <div className="profile-title-row">
             <div>
               <h1>{entry.term}</h1>

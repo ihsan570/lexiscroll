@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { Download, FileUp, Save } from "lucide-react";
+import { Download, FileUp, Save, Volume2 } from "lucide-react";
 import type { Card } from "ts-fsrs";
 import { useAppData } from "./AppDataContext";
 import { db } from "../db/database";
+import { speakText } from "../services/tts";
 import type {
   DictionaryCache,
   FeedMixRatios,
@@ -296,6 +297,23 @@ export default function StatsView() {
     }
   };
 
+  const testVoice = async () => {
+    try {
+      await speakText({
+        text: "Welcome to LexiScroll.",
+        lang: tts.language,
+        rate: tts.rate,
+      });
+      setMessage("Playing a sample with your selected voice.");
+      setError(null);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not play the sample voice.",
+      );
+      setMessage(null);
+    }
+  };
+
   const exportBackup = async () => {
     try {
       const [
@@ -409,28 +427,28 @@ export default function StatsView() {
       </header>
 
       <div className="stats-grid">
-        <div className="stats-card">
+        <div className="stats-card" data-kpi="mastered">
           <span>Total mastered</span>
           <strong>{masteredCount}</strong>
         </div>
-        <div className="stats-card">
+        <div className="stats-card" data-kpi="learning">
           <span>Learning queue</span>
           <strong>{activeCount}</strong>
         </div>
-        <div className="stats-card">
-          <span>Due today</span>
-          <strong>{dueCount}</strong>
-        </div>
-        <div className="stats-card">
+        <div className="stats-card" data-kpi="streak">
           <span>Daily streak</span>
           <strong>{streak} <small>days</small></strong>
+        </div>
+        <div className="stats-card" data-kpi="due">
+          <span>Due today</span>
+          <strong>{dueCount}</strong>
         </div>
       </div>
 
       <section className="settings-section">
         <div className="settings-heading">
           <div>
-            <h2>Feed mix</h2>
+            <h2>Feed Mix Ratio</h2>
             <p>Choose the balance for For You.</p>
           </div>
           <span className="settings-total">
@@ -467,27 +485,30 @@ export default function StatsView() {
       <section className="settings-section">
         <div className="settings-heading">
           <div>
-            <h2>Pronunciation</h2>
-            <p>Offline text-to-speech preferences.</p>
+            <h2>Offline TTS Voice</h2>
+            <p>Choose a voice and speaking speed for pronunciation.</p>
           </div>
         </div>
-        <label className="select-setting">
-          Accent
-          <select
-            value={tts.language}
-            onChange={(event) => {
-              const language = event.target.value;
-              if (language === "en-US" || language === "en-GB") {
+        <div className="tts-language-toggle" role="group" aria-label="TTS accent">
+          {([
+            ["en-US", "US"],
+            ["en-GB", "UK"],
+          ] as const).map(([language, label]) => (
+            <button
+              key={language}
+              type="button"
+              aria-pressed={tts.language === language}
+              className={tts.language === language ? "is-active" : ""}
+              onClick={() => {
                 setTts((current) => ({ ...current, language }));
                 setTtsDirty(true);
                 setMessage(null);
-              }
-            }}
-          >
-            <option value="en-US">US English</option>
-            <option value="en-GB">UK English</option>
-          </select>
-        </label>
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <label className="range-setting">
           <span>
             Speaking speed <strong>{tts.rate.toFixed(1)}×</strong>
@@ -508,6 +529,14 @@ export default function StatsView() {
             }}
           />
         </label>
+        <button
+          className="tts-test-button"
+          type="button"
+          onClick={() => void testVoice()}
+        >
+          <Volume2 size={16} />
+          Test Voice
+        </button>
       </section>
 
       {(mixDirty || ttsDirty) && (

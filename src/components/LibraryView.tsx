@@ -150,7 +150,7 @@ export default function LibraryView() {
           }}
         >
           {adding ? <X size={17} /> : <Plus size={17} />}
-          {adding ? "Close" : "Add custom"}
+          {adding ? "Close" : "Add Card"}
         </button>
       </header>
 
@@ -170,38 +170,69 @@ export default function LibraryView() {
       </div>
 
       {adding && (
-        <form className="custom-entry-form" onSubmit={(event) => void submitCustomEntry(event)}>
-          <label>
-            Term
-            <input
-              value={term}
-              onChange={(event) => setTerm(event.target.value)}
-              maxLength={100}
-              required
-            />
-          </label>
-          <label>
-            Part of speech
-            <input
-              value={partOfSpeech}
-              onChange={(event) => setPartOfSpeech(event.target.value)}
-              maxLength={30}
-            />
-          </label>
-          <label>
-            Definition
-            <textarea
-              value={definition}
-              onChange={(event) => setDefinition(event.target.value)}
-              maxLength={500}
-              rows={3}
-              required
-            />
-          </label>
-          <button type="submit" disabled={saving}>
-            {saving ? "Adding…" : "Add to library"}
-          </button>
-        </form>
+        <div
+          className="custom-entry-backdrop"
+          onClick={() => {
+            if (!saving) {
+              setAdding(false);
+            }
+          }}
+        >
+          <form
+            className="custom-entry-form"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="custom-entry-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => void submitCustomEntry(event)}
+          >
+            <div className="custom-entry-form__heading">
+              <div>
+                <span className="eyebrow">YOUR LIBRARY</span>
+                <h2 id="custom-entry-title">Add a custom card</h2>
+              </div>
+              <button
+                type="button"
+                className="custom-entry-form__close"
+                onClick={() => setAdding(false)}
+                disabled={saving}
+                aria-label="Close add card dialog"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <label>
+              Term
+              <input
+                value={term}
+                onChange={(event) => setTerm(event.target.value)}
+                maxLength={100}
+                required
+              />
+            </label>
+            <label>
+              Part of speech
+              <input
+                value={partOfSpeech}
+                onChange={(event) => setPartOfSpeech(event.target.value)}
+                maxLength={30}
+              />
+            </label>
+            <label>
+              Definition
+              <textarea
+                value={definition}
+                onChange={(event) => setDefinition(event.target.value)}
+                maxLength={500}
+                rows={3}
+                required
+              />
+            </label>
+            <button type="submit" disabled={saving}>
+              {saving ? "Adding…" : "Add to library"}
+            </button>
+          </form>
+        </div>
       )}
 
       <label className="library-search">
@@ -229,6 +260,7 @@ export default function LibraryView() {
               key={entry.id}
               type="button"
               className="library-tile"
+              data-entry-type={entry.type}
               onClick={() => setFeedLaunch({ scope, entryId: entry.id })}
               aria-label={`Open ${entry.term} in the ${scope} feed`}
             >

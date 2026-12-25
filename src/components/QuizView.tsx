@@ -316,10 +316,22 @@ export default function QuizView() {
             const answer = answers[question.entry.id];
             const isListening = question.format === "listening";
             return (
-              <article className="quiz-card" key={question.entry.id}>
-                <span className="quiz-format">
-                  {formatLabels[question.format]}
-                </span>
+              <article
+                className="quiz-card"
+                key={question.entry.id}
+                data-entry-type={question.entry.type}
+              >
+                <div className="quiz-card__topline">
+                  <span className="quiz-format">
+                    {formatLabels[question.format]}
+                  </span>
+                  <span
+                    className="quiz-type-badge"
+                    data-entry-type={question.entry.type}
+                  >
+                    {question.entry.type.replace("_", " ")}
+                  </span>
+                </div>
                 <span className="quiz-count">
                   {index + 1} / {questions.length}
                 </span>
@@ -390,12 +402,15 @@ export default function QuizView() {
                     className={`quiz-result${answer.correct ? " is-correct" : " is-incorrect"}`}
                     role="status"
                   >
-                    <span>{answer.correct ? "Correct" : "Not quite"}</span>
+                    <span className="quiz-result__feedback">
+                      <strong>{answer.correct ? "Correct" : "Not quite"}</strong>
+                      <span>FSRS · {answer.correct ? "Good" : "Again"}</span>
+                    </span>
                     <button
                       type="button"
                       onClick={() => openProfile(question.entry.id)}
                     >
-                      View profile
+                      View Profile ›
                     </button>
                   </div>
                 )}

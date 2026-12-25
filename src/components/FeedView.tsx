@@ -5,6 +5,7 @@ import {
   Check,
   Clapperboard,
   Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useAppNavigation } from "./NavigationContext";
 import { useAppData } from "./AppDataContext";
@@ -95,9 +96,11 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [clipTerm, setClipTerm] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [autoPronounce, setAutoPronounce] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const lastInitialTarget = useRef<string | null>(null);
+  const lastAutoPronounced = useRef<string | null>(null);
   const ratios = getFeedMix(
     settings.find((setting) => setting.key === "feedMix")?.value,
   );
@@ -136,6 +139,24 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
       scroller.scrollTop = maxScrollTop;
     }
   }, [queue.length]);
+
+  useEffect(() => {
+    const entry = queue[activeIndex];
+    if (
+      !autoPronounce ||
+      !entry ||
+      lastAutoPronounced.current === entry.id
+    ) {
+      return;
+    }
+
+    lastAutoPronounced.current = entry.id;
+    void speakText({ text: entry.term }).catch((error: unknown) =>
+      setLoadError(
+        error instanceof Error ? error.message : "Could not play pronunciation.",
+      ),
+    );
+  }, [activeIndex, autoPronounce, queue]);
 
   useEffect(() => {
     const targetId = filter.initialEntryId;
@@ -226,22 +247,39 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
             <ArrowLeft size={19} />
           </button>
         )}
-        <div className="feed-scope-switcher" role="tablist" aria-label="Feed scope">
-          {scopes.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={scope === item.id}
-              className={scope === item.id ? "is-active" : ""}
-              onClick={() => {
-                setScope(item.id);
-                resetPosition();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="feed-control-top">
+          <div className="feed-scope-switcher" role="tablist" aria-label="Feed scope">
+            {scopes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={scope === item.id}
+                className={scope === item.id ? "is-active" : ""}
+                onClick={() => {
+                  setScope(item.id);
+                  resetPosition();
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`feed-auto-toggle${autoPronounce ? " is-active" : ""}`}
+            aria-label={`Auto-pronounce ${autoPronounce ? "on" : "off"}`}
+            aria-pressed={autoPronounce}
+            onClick={() => {
+              const next = !autoPronounce;
+              if (next) {
+                lastAutoPronounced.current = null;
+              }
+              setAutoPronounce(next);
+            }}
+          >
+            {autoPronounce ? <Volume2 size={17} /> : <VolumeX size={17} />}
+          </button>
         </div>
         <div className="feed-type-filters" aria-label="Filter by type">
           {typeFilters.map((item) => (
@@ -303,6 +341,7 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   }
                 }}
                 className="feed-card"
+                data-entry-type={entry.type}
                 data-entry-id={entry.id}
               >
                 <div className="feed-card__topline">
@@ -311,9 +350,9 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   </span>
                   <span className="feed-status">
                     <span
-                      className={`feed-status__dot${getEntryStatus(card) === "Review" ? " feed-status__dot--review" : ""}`}
+                      className={`feed-status__dot feed-status__dot--${getEntryStatus(card).toLowerCase()}`}
                     />
-                      {getEntryStatus(card)}
+                    {getEntryStatus(card)}
                   </span>
                 </div>
 
@@ -332,6 +371,11 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   {entry.phonetic && (
                     <span className="feed-card__phonetic">{entry.phonetic}</span>
                   )}
+                  {entry.meanings.length > 1 && (
+                    <span className="feed-card__meanings">
+                      +{entry.meanings.length} meanings
+                    </span>
+                  )}
                   <span className="feed-card__definition">{entry.definition}</span>
                   {entry.examples[0] && (
                     <span className="feed-card__example">
@@ -341,6 +385,7 @@ export default function FeedView({ filter = {}, onBack }: FeedViewProps) {
                   {entry.nuance && (
                     <span className="feed-card__nuance">{entry.nuance}</span>
                   )}
+                  <span className="feed-card__hint">Tap for full profile ›</span>
                 </button>
 
                 <aside className="feed-action-rail" aria-label="Card actions">
