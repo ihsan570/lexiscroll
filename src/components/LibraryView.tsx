@@ -4,7 +4,6 @@ import { Plus, Search, X } from "lucide-react";
 import { createEmptyCard, type Card } from "ts-fsrs";
 import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
-import FeedView, { type FeedViewFilter } from "./FeedView";
 import { db } from "../db/database";
 import type { LexiEntry } from "../types/lexiscroll";
 
@@ -16,17 +15,11 @@ const scopes: Array<{ id: LibraryScope; label: string }> = [
   { id: "mastered", label: "Mastered" },
 ];
 
-interface FeedLaunch {
-  scope: NonNullable<FeedViewFilter["scope"]>;
-  entryId: string;
-}
-
 export default function LibraryView() {
   const { entries, cards, now, refreshData } = useAppData();
-  const { registerBackAction } = useAppNavigation();
+  const { openProfile, registerBackAction } = useAppNavigation();
   const [scope, setScope] = useState<LibraryScope>("saved");
   const [query, setQuery] = useState("");
-  const [feedLaunch, setFeedLaunch] = useState<FeedLaunch | null>(null);
   const [adding, setAdding] = useState(false);
   const [term, setTerm] = useState("");
   const [definition, setDefinition] = useState("");
@@ -269,8 +262,8 @@ export default function LibraryView() {
               key={entry.id}
               type="button"
               className="library-tile"
-              onClick={() => setFeedLaunch({ scope, entryId: entry.id })}
-              aria-label={`Open ${entry.term} in the ${scope} feed`}
+              onClick={() => openProfile(entry.id)}
+              aria-label={`Open ${entry.term} profile`}
             >
               <span
                 className={`library-tile__dot ${
@@ -279,13 +272,11 @@ export default function LibraryView() {
                     : "library-tile__dot--learning"
                 }`}
               />
-              <strong>{entry.term}</strong>
-              <span>
-                {card?.mastered
-                  ? "Mastered"
-                  : card?.saved || card?.reviewCount
-                    ? "Learning"
-                    : "New"}
+              <span className="library-tile__copy">
+                <strong>{entry.term}</strong>
+                {entry.partOfSpeech && (
+                  <span className="library-tile__pos">{entry.partOfSpeech}</span>
+                )}
               </span>
             </button>
           );
@@ -299,15 +290,6 @@ export default function LibraryView() {
               ? "Cards will appear when it’s time to review them."
               : "Use the feed to save words or mark them mastered."}
           </p>
-        </div>
-      )}
-
-      {feedLaunch && (
-        <div className="library-feed-overlay">
-          <FeedView
-            filter={{ scope: feedLaunch.scope, initialEntryId: feedLaunch.entryId }}
-            onBack={() => setFeedLaunch(null)}
-          />
         </div>
       )}
     </section>

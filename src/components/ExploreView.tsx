@@ -16,15 +16,6 @@ import {
 } from "../services/searchApi";
 import type { LexiEntry, SearchHistoryItem } from "../types/lexiscroll";
 
-const exploreCategories = [
-  "Trending",
-  "Rare Gems",
-  "Everyday Spoken",
-  "Formal",
-  "Business",
-];
-const collectionLabels = ["Rare Gems", "Everyday Spoken", "Formal", "Business"];
-
 interface ExploreViewProps {
   resetVersion: number;
 }
@@ -46,7 +37,6 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
   const { entries, cards, refreshData, upsertEntries } = useAppData();
   const { openProfile } = useAppNavigation();
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("Trending");
   const [results, setResults] = useState<SearchSuggestion[]>([]);
   const [recent, setRecent] = useState<SearchHistoryItem[]>([]);
   const [searching, setSearching] = useState(false);
@@ -71,22 +61,7 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
     () => new Map(cards.map((card) => [card.entryId, card])),
     [cards],
   );
-  const collections = useMemo(
-    () =>
-      collectionLabels
-        .map((label) => ({
-          label,
-          count: entries.filter((entry) => entry.tags.includes(label)).length,
-        }))
-        .filter((collection) => collection.count > 0),
-    [entries],
-  );
-  const discoveryEntries = useMemo(() => {
-    if (category === "Trending") {
-      return entries.slice(0, 8);
-    }
-    return entries.filter((entry) => entry.tags.includes(category));
-  }, [category, entries]);
+  const discoveryEntries = useMemo(() => entries.slice(0, 8), [entries]);
 
   useEffect(() => {
     let active = true;
@@ -283,7 +258,7 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
               setResults([]);
               setError(null);
             }}
-            placeholder="Search words, idioms, phrasal verbs"
+            placeholder="Search any word..."
             aria-label="Search vocabulary"
             autoComplete="off"
           />
@@ -294,7 +269,6 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
               setQuery("");
               setResults([]);
               setError(null);
-              setCategory("Trending");
             }}
             disabled={!query}
             aria-label="Clear search"
@@ -441,74 +415,49 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
             </section>
           )}
 
-          {collections.length > 0 && (
-            <section className="explore-collections" aria-label="Collections">
-              <div className="explore-section-heading">
-                <h2>Collections</h2>
-                <span>Curated from your deck</span>
-              </div>
-              <div className="explore-collections__rail">
-                {collections.map((collection) => (
-                  <button
-                    className="explore-collection-card"
-                    type="button"
-                    key={collection.label}
-                    onClick={() => setCategory(collection.label)}
-                  >
-                    <span className="eyebrow">COLLECTION</span>
-                    <strong>{collection.label}</strong>
-                    <span>{collection.count} {collection.count === 1 ? "entry" : "entries"}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <section className="explore-categories" aria-label="Explore categories">
+          <section className="explore-discover">
             <div className="explore-section-heading">
-              <h2>Browse by category</h2>
-            </div>
-            <div className="explore-categories__rail">
-              {exploreCategories.map((item) => (
-                <button
-                  type="button"
-                  key={item}
-                  aria-pressed={category === item}
-                  className={category === item ? "is-active" : ""}
-                  onClick={() => setCategory(item)}
-                >
-                  {item}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="explore-collection">
-            <div className="explore-section-heading">
-              <h2>{category === "Trending" ? "Trending words" : category}</h2>
-              <span>{discoveryEntries.length} entries</span>
+              <h2>Discover</h2>
             </div>
             <div className="explore-grid">
-              {discoveryEntries.map((entry) => (
-                <button
-                  type="button"
-                  className="entry-card entry-card--compact"
-                  key={entry.id}
-                  onClick={() => openProfile(entry.id)}
-                >
-                  <span className="entry-card__meta">
-                    {entry.frequencyRank && (
-                      <span className="entry-card__rank">#{entry.frequencyRank.toLocaleString()}</span>
+              {discoveryEntries.map((entry) => {
+                const card = cardsByEntryId.get(entry.id);
+                const hasProgress = Boolean(
+                  card?.mastered || card?.saved || card?.reviewCount,
+                );
+                return (
+                  <button
+                    type="button"
+                    className="explore-tile"
+                    key={entry.id}
+                    onClick={() => openProfile(entry.id)}
+                  >
+                    {hasProgress && (
+                      <span
+                        className={`explore-tile__dot ${
+                          card?.mastered
+                            ? "explore-tile__dot--mastered"
+                            : "explore-tile__dot--learning"
+                        }`}
+                        role="img"
+                        aria-label={card?.mastered ? "Mastered" : "Learning"}
+                      />
                     )}
-                  </span>
-                  <span className="entry-card__term">{entry.term}</span>
-                  <span className="entry-card__definition">{entry.definition}</span>
-                </button>
-              ))}
+                    <span className="explore-tile__copy">
+                      <strong>{entry.term}</strong>
+                      {entry.partOfSpeech && (
+                        <span className="explore-tile__pos">
+                          {entry.partOfSpeech}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             {discoveryEntries.length === 0 && (
               <div className="explore-empty" role="status">
-                <p>No entries in this category yet.</p>
+                <p>No words to discover yet.</p>
               </div>
             )}
           </section>
