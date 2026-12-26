@@ -227,14 +227,15 @@ function isFreeDictionaryResponse(
 export async function groupOnlineWordEntries(
   entries: LexiEntry[],
 ): Promise<LexiEntry[]> {
-  const storedWords = await db.entries.where("type").equals("word").toArray();
+  const storedWords = (await db.entries.toArray())
+    .filter((entry) => !entry.term.includes(" "));
   const storedWordsById = new Map(
     storedWords.map((candidate) => [candidate.id, candidate]),
   );
   const grouped = new Map<string, LexiEntry>();
 
   for (const entry of entries) {
-    if (entry.type !== "word") {
+    if (entry.term.includes(" ")) {
       grouped.set(entry.id, entry);
       continue;
     }
@@ -242,7 +243,7 @@ export async function groupOnlineWordEntries(
     const normalizedTerm = entry.term.trim().toLowerCase();
     const candidatesById = new Map(storedWordsById);
     for (const candidate of grouped.values()) {
-      if (candidate.type === "word" && storedWordsById.has(candidate.id)) {
+      if (!candidate.term.includes(" ") && storedWordsById.has(candidate.id)) {
         candidatesById.set(candidate.id, candidate);
       }
     }
@@ -429,7 +430,6 @@ export async function fetchDictionaryEntry(
   const entry: LexiEntry = {
     id: `api-${normalizedTerm}`,
     term: normalizedTerm,
-    type: "word",
     phonetic,
     partOfSpeech: primary.partOfSpeech,
     definition: primaryDefinition.definition,
@@ -468,18 +468,18 @@ export async function discoverWordFamily(
   entry: LexiEntry,
   signal?: AbortSignal,
 ): Promise<LexiEntry> {
-  if (entry.type !== "word") {
+  if (entry.term.includes(" ")) {
     return { ...entry, familyFetched: true };
   }
 
   const storedEntry = await db.entries.get(entry.id);
-  const matchingEntries = storedEntry?.type === "word"
+  const matchingEntries = storedEntry && !storedEntry.term.includes(" ")
     ? [storedEntry]
-    : await db.entries
-        .where("type")
-        .equals("word")
-        .filter((candidate) => wordStemsMatch(candidate.term, entry.term))
-        .toArray();
+    : (await db.entries.toArray())
+        .filter((candidate) =>
+          !candidate.term.includes(" ") &&
+          wordStemsMatch(candidate.term, entry.term),
+        );
   const canonical =
     matchingEntries.sort(
       (left, right) =>
@@ -534,7 +534,7 @@ export async function discoverWordFamily(
     if (
       result.status !== "fulfilled" ||
       !result.value ||
-      result.value.type !== "word" ||
+      result.value.term.includes(" ") ||
       !candidate ||
       result.value.term.trim().toLowerCase() !== candidate.word.toLowerCase() ||
       !wordStemsMatch(canonical.term, result.value.term)
@@ -558,16 +558,13 @@ export async function cacheDictionaryEntries(
       const normalizedTerm = entry.term.trim().toLowerCase();
       const storedEntry =
         (await db.entries.get(entry.id)) ??
-        (entry.type === "word"
-          ? (
-              await db.entries
-                .where("type")
-                .equals("word")
-                .filter((candidate) =>
-                  wordStemsMatch(candidate.term, entry.term),
-                )
-                .toArray()
-            ).sort(
+        (!entry.term.includes(" ")
+          ? (await db.entries.toArray())
+              .filter((candidate) =>
+                !candidate.term.includes(" ") &&
+                wordStemsMatch(candidate.term, entry.term),
+              )
+              .sort(
               (left, right) =>
                 left.term.length - right.term.length ||
                 left.term.localeCompare(right.term),

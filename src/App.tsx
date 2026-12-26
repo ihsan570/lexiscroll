@@ -157,7 +157,6 @@ function App() {
           !persistImmediately &&
           current?.session === state.session &&
           current.activeIndex === state.activeIndex &&
-          current.type === state.type &&
           current.generation === state.generation
         ) {
           return current;

@@ -18,9 +18,6 @@ import type { LexiEntry, SearchHistoryItem } from "../types/lexiscroll";
 
 const exploreCategories = [
   "Trending",
-  "Words",
-  "Idioms",
-  "Phrasal Verbs",
   "Rare Gems",
   "Everyday Spoken",
   "Formal",
@@ -87,10 +84,6 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
   const discoveryEntries = useMemo(() => {
     if (category === "Trending") {
       return entries.slice(0, 8);
-    }
-    if (category === "Words" || category === "Idioms" || category === "Phrasal Verbs") {
-      const type = category === "Phrasal Verbs" ? "phrasal_verb" : category.slice(0, -1).toLowerCase();
-      return entries.filter((entry) => entry.type === type);
     }
     return entries.filter((entry) => entry.tags.includes(category));
   }, [category, entries]);
@@ -409,7 +402,6 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
             <button
               type="button"
               className="word-of-day"
-              data-entry-type={wordOfDay.type}
               onClick={() => openProfile(wordOfDay.id)}
             >
               <span className="eyebrow">WORD OF THE DAY</span>
@@ -501,14 +493,10 @@ export default function ExploreView({ resetVersion }: ExploreViewProps) {
                 <button
                   type="button"
                   className="entry-card entry-card--compact"
-                  data-entry-type={entry.type}
                   key={entry.id}
                   onClick={() => openProfile(entry.id)}
                 >
                   <span className="entry-card__meta">
-                    <span className="entry-card__type" data-entry-type={entry.type}>
-                      {entry.type.replace("_", " ")}
-                    </span>
                     {entry.frequencyRank && (
                       <span className="entry-card__rank">#{entry.frequencyRank.toLocaleString()}</span>
                     )}

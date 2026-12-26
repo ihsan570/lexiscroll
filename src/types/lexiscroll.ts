@@ -25,7 +25,7 @@ export type LexiEntrySource = "bundled" | "api" | "custom";
 export interface LexiEntry {
   id: string;
   term: string;
-  type: LexiEntryType;
+  type?: LexiEntryType;
   phonetic?: string;
   partOfSpeech?: string;
   definition: string;

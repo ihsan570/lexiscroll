@@ -127,7 +127,7 @@ export default function WordProfile({
             .first());
         if (stored) {
           const mergeResult =
-            stored.type === "word"
+            !stored.term.includes(" ")
               ? await mergeWordFamilyEntries(stored.id)
               : { entry: stored, changed: false };
           const profileEntry = mergeResult.entry ?? stored;
@@ -211,7 +211,7 @@ export default function WordProfile({
       profileLoad.id !== id ||
       profileLoad.loading ||
       !currentEntry ||
-      currentEntry.type !== "word" ||
+      currentEntry.term.includes(" ") ||
       currentEntry.familyFetched ||
       !isOnline ||
       familyDiscoveryStarted.current.has(currentEntry.id)
@@ -545,9 +545,6 @@ export default function WordProfile({
       <article className="profile-content">
         <div className="profile-intro">
           <div className="profile-intro__pills">
-            <span className="entry-card__type" data-entry-type={entry.type}>
-              {entry.type.replace("_", " ")}
-            </span>
             {entry.nuance && (
               <span className="profile-nuance">{entry.nuance}</span>
             )}
@@ -566,7 +563,7 @@ export default function WordProfile({
           {displayPartOfSpeech && (
             <p className="part-of-speech">{displayPartOfSpeech}</p>
           )}
-          {entry.type === "word" && entry.forms && entry.forms.length > 0 && (
+          {!entry.term.includes(" ") && entry.forms && entry.forms.length > 0 && (
             <div className="profile-word-description">
               <p>{displayDefinition}</p>
               {displayExample && <p>“{displayExample}”</p>}
@@ -629,7 +626,7 @@ export default function WordProfile({
           </div>
         </div>
 
-        {entry.type === "word" &&
+        {!entry.term.includes(" ") &&
           ((entry.forms?.length ?? 0) > 0 || isFindingForms) && (
             <div className="profile-form-tabs">
               <div

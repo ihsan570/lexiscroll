@@ -1,4 +1,4 @@
-import type { LexiEntry, LexiEntryType, LexiCard } from "../types/lexiscroll";
+import type { LexiEntry, LexiCard } from "../types/lexiscroll";
 import {
   getDictionaryTermPrefix,
   normalizeDictionaryDefinition,
@@ -6,7 +6,6 @@ import {
 
 export interface FeedFilter {
   scope: "for-you" | "saved" | "due" | "mastered";
-  type?: LexiEntryType;
   ratios?: {
     new: number;
     due: number;
@@ -193,10 +192,7 @@ export function buildFeedQueue(
   cards: LexiCard[],
   filter: FeedFilter,
 ): LexiEntry[] {
-  const filteredEntries =
-    filter.type && filter.type !== undefined
-      ? entries.filter((entry) => entry.type === filter.type)
-      : entries;
+  const filteredEntries = entries;
   const cardsByEntry = new Map(cards.map((card) => [card.entryId, card]));
 
   if (filter.scope === "saved") {

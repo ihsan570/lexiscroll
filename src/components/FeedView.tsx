@@ -39,12 +39,10 @@ import type {
   FeedMixRatios,
   LexiCard,
   LexiEntry,
-  LexiEntryType,
 } from "../types/lexiscroll";
 
 export interface FeedViewFilter {
   scope?: "for-you" | "saved" | "due" | "mastered";
-  type?: LexiEntryType;
   initialEntryId?: string;
 }
 
@@ -59,7 +57,6 @@ interface FeedViewProps {
 }
 
 type FeedScope = NonNullable<FeedViewFilter["scope"]>;
-export type FeedType = "all" | LexiEntryType;
 
 export interface FeedQueueItem {
   entry: LexiEntry;
@@ -76,7 +73,6 @@ export interface FeedSession {
 }
 
 export interface FeedPersistentState {
-  type: FeedType;
   generation: number;
   session: FeedSession;
   activeIndex: number;
@@ -269,13 +265,6 @@ const scopes: Array<{ id: FeedScope; label: string }> = [
   { id: "due", label: "Due" },
 ];
 
-const typeFilters: Array<{ id: FeedType; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "word", label: "Words" },
-  { id: "idiom", label: "Idioms" },
-  { id: "phrasal_verb", label: "Phrasal Verbs" },
-];
-
 function isFeedScope(scope: FeedViewFilter["scope"]): scope is FeedScope {
   return (
     scope === "for-you" ||
@@ -334,12 +323,7 @@ export default function FeedView({
         ? filter.scope
         : "for-you",
   );
-  const [type, setType] = useState<FeedType>(
-    savedFeedState?.type ?? filter.type ?? "all",
-  );
-  const [generation, setGeneration] = useState(
-    savedFeedState?.generation ?? 0,
-  );
+  const generation = savedFeedState?.generation ?? 0;
   const [activeIndex, setActiveIndex] = useState(
     savedFeedState?.activeIndex ?? 0,
   );
@@ -384,13 +368,12 @@ export default function FeedView({
     () =>
       buildFeedQueue(entries, cards, {
         scope: scope === "for-you" ? "for-you" : scope,
-        type: type === "all" ? undefined : type,
         ratios,
         batchSize: FEED_BATCH_SIZE,
       }),
-    [entries, cards, scope, type, ratios],
+    [entries, cards, scope, ratios],
   );
-  const sessionKey = `${scope}:${type}:${generation}`;
+  const sessionKey = `${scope}:${generation}`;
   const [session, setSession] = useState<FeedSession>(() => {
     if (savedFeedState?.session.key === sessionKey) {
       return savedFeedState.session;
@@ -459,7 +442,6 @@ export default function FeedView({
         onForYouStateChange
       ) {
         onForYouStateChange({
-          type,
           generation,
           session: currentSession,
           activeIndex: nextActiveIndex,
@@ -474,7 +456,6 @@ export default function FeedView({
       onBack,
       onForYouStateChange,
       scope,
-      type,
     ],
   );
 
@@ -702,10 +683,7 @@ export default function FeedView({
       null;
 
     try {
-      if (
-        navigator.onLine &&
-        (type === "all" || type === "word")
-      ) {
+      if (navigator.onLine) {
         try {
           nextEntries = await fetchOnlineFeedEntries(
             queuedTerms,
@@ -741,7 +719,6 @@ export default function FeedView({
         const excludedEntryIds = getExcludedEntryIds();
         nextEntries = buildFeedQueue(entries, cards, {
           scope: "for-you",
-          type: type === "all" ? undefined : type,
           ratios,
           batchSize: FEED_BATCH_SIZE,
           excludeEntryIds: excludedEntryIds,
@@ -849,7 +826,6 @@ export default function FeedView({
       ) {
         onForYouStateChange(
           {
-            type,
             generation,
             session: nextSession,
             activeIndex: forYouPosition.current.activeIndex,
@@ -888,7 +864,6 @@ export default function FeedView({
     ratios,
     scope,
     sessionKey,
-    type,
     upsertEntries,
   ]);
 
@@ -945,20 +920,6 @@ export default function FeedView({
     },
     [currentSession, refreshData, scope],
   );
-
-  const resetPosition = () => {
-    setActiveIndex(0);
-    setGeneration((current) => current + 1);
-    setLoadError(null);
-    lastAutoPronounced.current = null;
-    lastKnownScrollTop.current = 0;
-    if (scope === "for-you") {
-      forYouPosition.current = { activeIndex: 0, scrollTop: 0 };
-    }
-    if (scrollerRef.current) {
-      scrollerRef.current.scrollTop = 0;
-    }
-  };
 
   const changeScope = (nextScope: FeedScope) => {
     if (nextScope === scope) {
@@ -1053,22 +1014,6 @@ export default function FeedView({
             {autoPronounce ? <Volume2 size={17} /> : <VolumeX size={17} />}
           </button>
         </div>
-        <div className="feed-type-filters" aria-label="Filter by type">
-          {typeFilters.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={type === item.id}
-              className={type === item.id ? "is-active" : ""}
-              onClick={() => {
-                setType(item.id);
-                resetPosition();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div
@@ -1088,7 +1033,7 @@ export default function FeedView({
             <p>
               {scope === "due"
                 ? "There are no cards due for review right now."
-                : "Try another feed or type filter."}
+                : "Try another feed."}
             </p>
             <button
               type="button"
@@ -1115,13 +1060,9 @@ export default function FeedView({
                     }
                   }}
                   className="feed-card"
-                  data-entry-type={entry.type}
                   data-entry-id={entry.id}
                 >
                 <div className="feed-card__topline">
-                  <span className="feed-type-badge">
-                    {entry.type.replace("_", " ")}
-                  </span>
                   <span className="feed-status">
                     <span
                       className={`feed-status__dot feed-status__dot--${getEntryStatus(card).toLowerCase()}`}
@@ -1137,14 +1078,14 @@ export default function FeedView({
                   aria-label={`Open ${entry.term} profile`}
                 >
                   {(entry.partOfSpeech ||
-                    (entry.type === "word" && entry.forms?.length)) && (
+                    (!entry.term.includes(" ") && entry.forms?.length)) && (
                     <span className="feed-card__word-meta">
                       {entry.partOfSpeech && (
                         <span className="feed-card__part-of-speech">
                           {entry.partOfSpeech}
                         </span>
                       )}
-                      {entry.type === "word" &&
+                      {!entry.term.includes(" ") &&
                         entry.forms &&
                         entry.forms.length > 0 && (
                         <span className="feed-card__forms-count">

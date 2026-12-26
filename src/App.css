@@ -9,9 +9,6 @@
   --muted: #a1a1aa;
   --quiet: #71717a;
   --accent: #f4f4f5;
-  --type-word: #38bdf8;
-  --type-idiom: #fbbf24;
-  --type-phrasal: #34d399;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -540,36 +537,6 @@
   border-radius: 2px;
 }
 
-.feed-type-filters {
-  display: flex;
-  gap: 7px;
-  overflow-x: auto;
-  padding: 0 2px 3px;
-  scrollbar-width: none;
-}
-
-.feed-type-filters::-webkit-scrollbar {
-  display: none;
-}
-
-.feed-type-filters button {
-  flex: 0 0 auto;
-  padding: 7px 11px;
-  color: #aaa;
-  font-size: 10px;
-  font-weight: 570;
-  white-space: nowrap;
-  background: #1b1b1be8;
-  border: 1px solid #303030;
-  border-radius: 999px;
-}
-
-.feed-type-filters button.is-active {
-  color: #101010;
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
 .feed-scroller {
   width: 100%;
   height: 100%;
@@ -615,18 +582,6 @@
   display: flex;
   align-items: center;
   gap: 11px;
-}
-
-.feed-type-badge {
-  padding: 6px 9px;
-  color: var(--accent);
-  font-size: 9px;
-  font-weight: 740;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  background: #c8ff5512;
-  border: 1px solid #c8ff5533;
-  border-radius: 7px;
 }
 
 .feed-status {
@@ -2351,10 +2306,6 @@
     font-size: 11px;
   }
 
-  .feed-type-filters button {
-    padding-block: 5px;
-  }
-
   .feed-card {
     justify-content: flex-start;
     padding: 100px 76px 35px 20px;
@@ -2443,7 +2394,7 @@
   }
 }
 
-/* OLED zinc system and consistent entry-type accents. */
+/* OLED zinc system. */
 .app-shell {
   background: #000;
 }
@@ -2485,18 +2436,6 @@
   border-radius: 20px;
 }
 
-.entry-card[data-entry-type="word"] {
-  border-color: #38bdf833;
-}
-
-.entry-card[data-entry-type="idiom"] {
-  border-color: #fbbf2433;
-}
-
-.entry-card[data-entry-type="phrasal_verb"] {
-  border-color: #34d39933;
-}
-
 .entry-card__meta {
   display: flex;
   align-items: center;
@@ -2504,40 +2443,6 @@
   gap: 8px;
 }
 
-.entry-card__type[data-entry-type] {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 7px;
-  border-radius: 999px;
-  font-size: 8px;
-}
-
-.entry-card__type[data-entry-type="word"],
-.feed-card[data-entry-type="word"] .feed-type-badge,
-.quiz-type-badge[data-entry-type="word"],
-.profile-intro__pills [data-entry-type="word"] {
-  color: #38bdf8;
-  background: #082535;
-  border: 1px solid #15516c;
-}
-
-.entry-card__type[data-entry-type="idiom"],
-.feed-card[data-entry-type="idiom"] .feed-type-badge,
-.quiz-type-badge[data-entry-type="idiom"],
-.profile-intro__pills [data-entry-type="idiom"] {
-  color: #fbbf24;
-  background: #2a2008;
-  border: 1px solid #665018;
-}
-
-.entry-card__type[data-entry-type="phrasal_verb"],
-.feed-card[data-entry-type="phrasal_verb"] .feed-type-badge,
-.quiz-type-badge[data-entry-type="phrasal_verb"],
-.profile-intro__pills [data-entry-type="phrasal_verb"] {
-  color: #34d399;
-  background: #08261c;
-  border: 1px solid #15533d;
-}
 
 .entry-card__rank {
   color: #71717a;
@@ -2627,9 +2532,7 @@
   gap: 7px;
 }
 
-.profile-intro__pills .entry-card__type,
-.profile-nuance,
-.quiz-type-badge {
+.profile-nuance {
   padding: 6px 9px;
   border-radius: 999px;
   font-size: 9px;
@@ -2847,71 +2750,16 @@
   border-color: #52525b;
 }
 
-.feed-type-filters {
-  gap: 8px;
-  padding-inline: 1px;
-}
-
-.feed-type-filters button {
-  padding: 8px 12px;
-  color: #a1a1aa;
-  background: #09090b;
-  border-color: #27272a;
-  border-radius: 999px;
-}
-
-.feed-type-filters button.is-active {
-  color: #09090b;
-  background: #f4f4f5;
-  border-color: #f4f4f5;
-}
-
 .feed-card {
   justify-content: center;
   padding: 120px 82px 108px 25px;
   border-inline: 1px solid transparent;
 }
 
-.feed-card[data-entry-type="word"] {
-  background:
-    radial-gradient(ellipse at 42% 52%, #08253599 0, #09090b 40%, transparent 76%),
-    #000;
-  border-color: #38bdf81c;
-}
-
-.feed-card[data-entry-type="idiom"] {
-  background:
-    radial-gradient(ellipse at 42% 52%, #2a200899 0, #09090b 40%, transparent 76%),
-    #000;
-  border-color: #fbbf241c;
-}
-
-.feed-card[data-entry-type="phrasal_verb"] {
-  background:
-    radial-gradient(ellipse at 42% 52%, #08261c99 0, #09090b 40%, transparent 76%),
-    #000;
-  border-color: #34d3991c;
-}
-
 .feed-card__topline {
   top: 119px;
 }
 
-.feed-type-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  border-radius: 999px;
-}
-
-.feed-type-badge::before {
-  width: 6px;
-  height: 6px;
-  content: "";
-  background: currentColor;
-  border-radius: 50%;
-}
 
 .feed-status {
   color: #a1a1aa;
@@ -3119,18 +2967,6 @@
   background: #000;
 }
 
-.quiz-card[data-entry-type="word"] {
-  background: radial-gradient(ellipse at 50% 35%, #08253566, transparent 70%), #000;
-}
-
-.quiz-card[data-entry-type="idiom"] {
-  background: radial-gradient(ellipse at 50% 35%, #2a200866, transparent 70%), #000;
-}
-
-.quiz-card[data-entry-type="phrasal_verb"] {
-  background: radial-gradient(ellipse at 50% 35%, #08261c66, transparent 70%), #000;
-}
-
 .quiz-card__topline {
   position: absolute;
   top: 21px;
@@ -3147,11 +2983,6 @@
   background: #18181b;
   border: 1px solid #3f3f46;
   border-radius: 999px;
-}
-
-.quiz-type-badge {
-  font-size: 8px;
-  letter-spacing: 0.04em;
 }
 
 .quiz-count {
@@ -3266,16 +3097,6 @@
     #09090b;
   border-color: #15516c;
   border-radius: 24px;
-}
-
-.word-of-day[data-entry-type="idiom"] {
-  background: linear-gradient(125deg, #211a08, #09090b 70%);
-  border-color: #665018;
-}
-
-.word-of-day[data-entry-type="phrasal_verb"] {
-  background: linear-gradient(125deg, #082016, #09090b 70%);
-  border-color: #15533d;
 }
 
 .word-of-day__term {
@@ -3440,30 +3261,13 @@
   border-radius: 17px;
 }
 
-.library-tile[data-entry-type="word"] {
-  border-color: #38bdf833;
-}
-
-.library-tile[data-entry-type="idiom"] {
-  border-color: #fbbf2433;
-}
-
-.library-tile[data-entry-type="phrasal_verb"] {
-  border-color: #34d39933;
-}
-
-.library-tile__dot,
-.library-tile__dot--word {
+.library-tile__dot {
   width: 7px;
   height: 7px;
-  background: #38bdf8;
-}
-
-.library-tile__dot--idiom {
   background: #fbbf24;
 }
 
-.library-tile__dot--phrasal {
+.library-tile__dot--mastered {
   background: #34d399;
 }
 
@@ -3714,7 +3518,6 @@
 .entry-card:focus-visible,
 .profile-actions button:focus-visible,
 .feed-auto-toggle:focus-visible,
-.feed-type-filters button:focus-visible,
 .explore-categories__rail button:focus-visible,
 .library-tile:focus-visible,
 .bottom-nav__item:focus-visible {

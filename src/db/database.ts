@@ -71,11 +71,12 @@ async function mergeWordFamilyEntriesInTransaction(
 ): Promise<WordFamilyMergeResult> {
   const storedRequest = await db.entries.get(entryId);
   const requested = storedRequest ?? fallbackEntry;
-  if (!requested || requested.type !== "word" || !getWordStem(requested.term)) {
+  if (!requested || requested.term.includes(" ") || !getWordStem(requested.term)) {
     return { entry: requested, changed: false };
   }
 
-  const family = (await db.entries.where("type").equals("word").toArray())
+  const family = (await db.entries.toArray())
+    .filter((entry) => !entry.term.includes(" "))
     .filter((entry) => wordStemsMatch(entry.term, requested.term));
   if (!storedRequest && family.length === 1) {
     return { entry: family[0], changed: false };
@@ -174,8 +175,9 @@ export async function seedDatabase(): Promise<void> {
     starterEntries.map((entry, index) => {
       const existing = existingEntries[index];
       if (
-        entry.type !== "word" ||
-        existing?.type !== "word" ||
+        !existing ||
+        entry.term.includes(" ") ||
+        existing?.term.includes(" ") ||
         (!existing.forms && !existing.aliases && !existing.familyFetched)
       ) {
         return entry;
@@ -301,7 +303,7 @@ export async function upsertLexiEntries(
       }
       const wordIds = new Set(
         entries
-          .filter((entry) => entry.type === "word")
+          .filter((entry) => !entry.term.includes(" "))
           .map((entry) => entry.id),
       );
       for (const entryId of wordIds) {
@@ -348,7 +350,7 @@ export async function toggleLexiCardSaved(
     db.personalNotes,
     async () => {
       const result =
-        entry.type === "word"
+        !entry.term.includes(" ")
           ? await mergeWordFamilyEntriesInTransaction(entry.id, entry)
           : { entry, changed: false };
       const targetEntry = result.entry ?? entry;
@@ -376,7 +378,7 @@ export async function toggleLexiCardMastered(
     db.personalNotes,
     async () => {
       const result =
-        entry.type === "word"
+        !entry.term.includes(" ")
           ? await mergeWordFamilyEntriesInTransaction(entry.id, entry)
           : { entry, changed: false };
       const targetEntry = result.entry ?? entry;

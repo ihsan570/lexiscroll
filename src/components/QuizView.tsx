@@ -62,7 +62,7 @@ function makeBlankSentence(entry: LexiEntry): string {
     return example.replace(exactTerm, "_____");
   }
 
-  if (entry.type === "phrasal_verb") {
+  if (entry.term.includes(" ")) {
     const [verb, ...particleParts] = entry.term.split(/\s+/);
     const particle = particleParts.map(escapeRegExp).join("\\s+");
     const irregular: Record<string, string> = {
@@ -104,13 +104,9 @@ function makeQuestion(
     "true-false",
   ];
   const format = formats[index % formats.length];
-  const sameType = allEntries.filter(
-    (candidate) => candidate.id !== entry.id && candidate.type === entry.type,
-  );
-  const otherEntries = allEntries.filter(
-    (candidate) => candidate.id !== entry.id && candidate.type !== entry.type,
-  );
-  const distractors = [...sameType, ...otherEntries].slice(0, 3);
+  const distractors = allEntries
+    .filter((candidate) => candidate.id !== entry.id)
+    .slice(0, 3);
 
   if (format === "true-false") {
     const isTrue = index % 2 === 0 || allEntries.length < 2;
@@ -319,17 +315,10 @@ export default function QuizView() {
               <article
                 className="quiz-card"
                 key={question.entry.id}
-                data-entry-type={question.entry.type}
               >
                 <div className="quiz-card__topline">
                   <span className="quiz-format">
                     {formatLabels[question.format]}
-                  </span>
-                  <span
-                    className="quiz-type-badge"
-                    data-entry-type={question.entry.type}
-                  >
-                    {question.entry.type.replace("_", " ")}
                   </span>
                 </div>
                 <span className="quiz-count">

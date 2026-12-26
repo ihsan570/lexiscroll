@@ -6,7 +6,7 @@ import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
 import FeedView, { type FeedViewFilter } from "./FeedView";
 import { db } from "../db/database";
-import type { LexiEntry, LexiEntryType } from "../types/lexiscroll";
+import type { LexiEntry } from "../types/lexiscroll";
 
 type LibraryScope = "saved" | "due" | "mastered";
 
@@ -15,12 +15,6 @@ const scopes: Array<{ id: LibraryScope; label: string }> = [
   { id: "due", label: "Due" },
   { id: "mastered", label: "Mastered" },
 ];
-
-const typeColors: Record<LexiEntryType, string> = {
-  word: "word",
-  idiom: "idiom",
-  phrasal_verb: "phrasal",
-};
 
 interface FeedLaunch {
   scope: NonNullable<FeedViewFilter["scope"]>;
@@ -108,7 +102,6 @@ export default function LibraryView() {
     const entry: LexiEntry = {
       id,
       term: normalizedTerm,
-      type: "word",
       partOfSpeech: partOfSpeech.trim() || "word",
       definition: normalizedDefinition,
       meanings: [
@@ -276,11 +269,16 @@ export default function LibraryView() {
               key={entry.id}
               type="button"
               className="library-tile"
-              data-entry-type={entry.type}
               onClick={() => setFeedLaunch({ scope, entryId: entry.id })}
               aria-label={`Open ${entry.term} in the ${scope} feed`}
             >
-              <span className={`library-tile__dot library-tile__dot--${typeColors[entry.type]}`} />
+              <span
+                className={`library-tile__dot ${
+                  card?.mastered
+                    ? "library-tile__dot--mastered"
+                    : "library-tile__dot--learning"
+                }`}
+              />
               <strong>{entry.term}</strong>
               <span>
                 {card?.mastered

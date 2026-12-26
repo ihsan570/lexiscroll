@@ -3,7 +3,6 @@ import type { LexiEntry } from "../types/lexiscroll";
 
 export interface SearchSuggestion {
   term: string;
-  type: LexiEntry["type"];
   localEntry?: LexiEntry;
   status: "mastered" | "learning" | "saved" | "cached" | "cloud";
 }
@@ -55,7 +54,6 @@ export async function searchLexiScroll(query: string): Promise<SearchSuggestion[
       : aliasMatch ?? entry.term;
     suggestions.set(matchedTerm.toLowerCase(), {
       term: matchedTerm,
-      type: entry.type,
       localEntry: entry,
       status: "cached",
     });
@@ -69,7 +67,6 @@ export async function searchLexiScroll(query: string): Promise<SearchSuggestion[
     }
     suggestions.set(key, {
       term,
-      type: "word",
       status: "cloud",
     });
   }

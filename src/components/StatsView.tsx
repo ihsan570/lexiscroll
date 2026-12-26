@@ -112,9 +112,6 @@ function isEntry(value: unknown): value is LexiEntry {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.term === "string" &&
-    (value.type === "word" ||
-      value.type === "idiom" ||
-      value.type === "phrasal_verb") &&
     typeof value.definition === "string" &&
     Array.isArray(value.meanings) &&
     value.meanings.every(isMeaning) &&
