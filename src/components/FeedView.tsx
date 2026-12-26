@@ -34,7 +34,7 @@ import {
   selectDiverseFeedEntries,
   shuffleFeedItems,
 } from "../services/feedQueue";
-import { ensureEntryPhoto, hasPixabayApiKey } from "../services/photoApi";
+import { ensureEntryPhoto } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type {
   FeedMixRatios,
@@ -335,6 +335,9 @@ export default function FeedView({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [autoPronounce, setAutoPronounce] = useState(false);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [failedPhotoUrls, setFailedPhotoUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastKnownScrollTop = useRef(savedFeedState?.forYouScrollTop ?? 0);
   const forYouCardHeight = useRef(0);
@@ -449,7 +452,6 @@ export default function FeedView({
   useEffect(() => {
     if (
       !isOnline ||
-      !hasPixabayApiKey ||
       (activeTab !== "feed" && !onBack)
     ) {
       return;
@@ -459,8 +461,6 @@ export default function FeedView({
     for (const item of nearbyItems) {
       const entry = entriesById.get(item.entry.id) ?? item.entry;
       if (
-        entry.photo === null ||
-        (entry.photo && "noMatch" in entry.photo) ||
         photoRequests.current.has(entry.id)
       ) {
         continue;
@@ -1107,11 +1107,12 @@ export default function FeedView({
               const photoMetadata = photoEntry.photo;
               const photo =
                 isOnline &&
-                hasPixabayApiKey &&
                 photoMetadata &&
                 !("noMatch" in photoMetadata)
                   ? photoMetadata
                   : undefined;
+              const visiblePhoto =
+                photo && !failedPhotoUrls.has(photo.url) ? photo : undefined;
               return (
                 <article
                   key={item.key}
@@ -1125,26 +1126,36 @@ export default function FeedView({
                   className="feed-card"
                   data-entry-id={entry.id}
                 >
-                {photo && (
+                {visiblePhoto && (
                   <>
                     <img
                       className="feed-card__photo"
-                      src={photo.url}
+                      src={visiblePhoto.url}
                       alt=""
                       aria-hidden="true"
                       loading="lazy"
                       decoding="async"
                       draggable={false}
+                      onError={() => {
+                        setFailedPhotoUrls((current) => {
+                          if (current.has(visiblePhoto.url)) {
+                            return current;
+                          }
+                          const next = new Set(current);
+                          next.add(visiblePhoto.url);
+                          return next;
+                        });
+                      }}
                     />
                     <div className="feed-card__photo-scrim" aria-hidden="true" />
                     <a
                       className="feed-card__photo-credit"
-                      href={photo.pageURL}
+                      href={visiblePhoto.pageURL}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label={`Photo by ${photo.user} on Pixabay`}
+                      aria-label={`Photo by ${visiblePhoto.user} on ${visiblePhoto.source === "openverse" ? "Openverse" : "Pixabay"}`}
                     >
-                      Photo by {photo.user} · Pixabay
+                      Photo by {visiblePhoto.user} · {visiblePhoto.source === "openverse" ? "Openverse" : "Pixabay"}
                     </a>
                   </>
                 )}

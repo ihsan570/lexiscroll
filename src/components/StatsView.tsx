@@ -116,9 +116,6 @@ function isPhotoMetadata(value: unknown): value is LexiPhotoMetadata | null {
   if (!isRecord(value) || typeof value.fetchedAt !== "number") {
     return false;
   }
-  if (value.noMatch === true) {
-    return true;
-  }
   const isHttpsUrl = (url: unknown) => {
     if (typeof url !== "string") {
       return false;
@@ -129,8 +126,20 @@ function isPhotoMetadata(value: unknown): value is LexiPhotoMetadata | null {
       return false;
     }
   };
+  if (value.noMatch === true) {
+    return (
+      value.noMatchSources === undefined ||
+      (Array.isArray(value.noMatchSources) &&
+        value.noMatchSources.every(
+          (source) => source === "pixabay" || source === "openverse",
+        ))
+    );
+  }
   return (
-    typeof value.id === "number" &&
+    (typeof value.id === "string" || typeof value.id === "number") &&
+    (value.source === undefined ||
+      value.source === "pixabay" ||
+      value.source === "openverse") &&
     isHttpsUrl(value.url) &&
     typeof value.user === "string" &&
     isHttpsUrl(value.pageURL)

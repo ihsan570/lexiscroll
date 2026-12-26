@@ -22,8 +22,11 @@ export interface WordForm {
 export type LexiEntryType = "word" | "idiom" | "phrasal_verb";
 export type LexiEntrySource = "bundled" | "api" | "custom";
 
+export type LexiPhotoSource = "pixabay" | "openverse";
+
 export interface LexiPhoto {
-  id: number;
+  source: LexiPhotoSource;
+  id: string;
   url: string;
   user: string;
   pageURL: string;
@@ -33,6 +36,7 @@ export interface LexiPhoto {
 export interface LexiPhotoNoMatch {
   noMatch: true;
   fetchedAt: number;
+  noMatchSources?: LexiPhotoSource[];
 }
 
 export type LexiPhotoMetadata = LexiPhoto | LexiPhotoNoMatch;

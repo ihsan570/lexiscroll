@@ -20,7 +20,7 @@ import {
   enrichDictionaryEntry,
   fetchDictionaryEntry,
 } from "../services/dictionaryApi";
-import { ensureEntryPhoto, hasPixabayApiKey } from "../services/photoApi";
+import { ensureEntryPhoto } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type { LexiEntry } from "../types/lexiscroll";
 import { wordStemsMatch } from "../utils/wordForms";
@@ -118,6 +118,9 @@ export default function WordProfile({
     null,
   );
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [failedPhotoUrls, setFailedPhotoUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
   const familyDiscoveryStarted = useRef(new Set<string>());
   const photoLookupStarted = useRef(new Set<string>());
 
@@ -258,7 +261,6 @@ export default function WordProfile({
     if (
       !entry ||
       !isOnline ||
-      !hasPixabayApiKey ||
       photoLookupStarted.current.has(entry.id)
     ) {
       return;
@@ -540,9 +542,9 @@ export default function WordProfile({
   ];
   const profilePhoto =
     isOnline &&
-    hasPixabayApiKey &&
     entry.photo &&
-    !("noMatch" in entry.photo)
+    !("noMatch" in entry.photo) &&
+    !failedPhotoUrls.has(entry.photo.url)
       ? entry.photo
       : undefined;
 
@@ -608,6 +610,16 @@ export default function WordProfile({
             aria-hidden="true"
             decoding="async"
             draggable={false}
+            onError={() => {
+              setFailedPhotoUrls((current) => {
+                if (current.has(profilePhoto.url)) {
+                  return current;
+                }
+                const next = new Set(current);
+                next.add(profilePhoto.url);
+                return next;
+              });
+            }}
           />
           <div className="profile-hero__scrim" aria-hidden="true" />
           <a
@@ -615,9 +627,10 @@ export default function WordProfile({
             href={profilePhoto.pageURL}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Photo by ${profilePhoto.user} on Pixabay`}
+            aria-label={`Photo by ${profilePhoto.user} on ${profilePhoto.source === "openverse" ? "Openverse" : "Pixabay"}`}
           >
-            Photo by {profilePhoto.user} · Pixabay
+            Photo by {profilePhoto.user} ·{" "}
+            {profilePhoto.source === "openverse" ? "Openverse" : "Pixabay"}
           </a>
         </div>
       )}
