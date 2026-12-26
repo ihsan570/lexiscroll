@@ -5,6 +5,7 @@ import type {
   DictionaryCache,
   LexiCard,
   LexiEntry,
+  LexiPhotoLookup,
   LexiSetting,
   PersonalNote,
   SearchHistoryItem,
@@ -19,6 +20,7 @@ export class LexiScrollDatabase extends Dexie {
   entries!: Table<LexiEntry, string>;
   cards!: Table<LexiCard, string>;
   dictionaryCache!: Table<DictionaryCache, string>;
+  photos!: Table<LexiPhotoLookup, string>;
   personalNotes!: Table<PersonalNote, string>;
   settings!: Table<LexiSetting, string>;
   searchHistory!: Table<SearchHistoryItem, string>;
@@ -29,6 +31,15 @@ export class LexiScrollDatabase extends Dexie {
       entries: "id, term, type, source, frequencyRank",
       cards: "entryId, saved, mastered, updatedAt",
       dictionaryCache: "term, cachedAt",
+      personalNotes: "entryId, updatedAt",
+      settings: "key",
+      searchHistory: "term, openedAt",
+    });
+    this.version(2).stores({
+      entries: "id, term, type, source, frequencyRank",
+      cards: "entryId, saved, mastered, updatedAt",
+      dictionaryCache: "term, cachedAt",
+      photos: "entryId, term, fetchedAt",
       personalNotes: "entryId, updatedAt",
       settings: "key",
       searchHistory: "term, openedAt",
@@ -101,9 +112,41 @@ async function mergeWordFamilyEntriesInTransaction(
     (current, duplicate) => mergeWordForm(current, duplicate),
     canonical,
   );
-  await db.entries.put(mergedEntry);
-
   const familyIds = family.map((entry) => entry.id);
+  const photoLookups = await db.photos.bulkGet(familyIds);
+  const photoCandidates = family.flatMap((entry, index) => {
+    const lookup = photoLookups[index];
+    const photo =
+      entry.photo !== undefined ? entry.photo : lookup?.photo;
+    if (photo === undefined) {
+      return [];
+    }
+    return [{
+      photo,
+      fetchedAt: photo?.fetchedAt ?? lookup?.fetchedAt ?? 0,
+    }];
+  });
+  const selectedPhoto =
+    photoCandidates
+      .filter((candidate) => candidate.photo !== null && !("noMatch" in candidate.photo))
+      .sort((left, right) => right.fetchedAt - left.fetchedAt)[0] ??
+    photoCandidates
+      .filter((candidate) => candidate.photo !== null)
+      .sort((left, right) => right.fetchedAt - left.fetchedAt)[0] ??
+    photoCandidates[0];
+  const mergedEntryWithPhoto = selectedPhoto
+    ? { ...mergedEntry, photo: selectedPhoto.photo }
+    : mergedEntry;
+  await db.entries.put(mergedEntryWithPhoto);
+  if (selectedPhoto) {
+    await db.photos.put({
+      entryId: canonical.id,
+      term: canonical.term,
+      photo: selectedPhoto.photo,
+      fetchedAt: selectedPhoto.fetchedAt,
+    });
+  }
+
   const familyCards = (await db.cards.bulkGet(familyIds)).filter(
     (card): card is LexiCard => card !== undefined,
   );
@@ -140,7 +183,7 @@ async function mergeWordFamilyEntriesInTransaction(
   const familyIdSet = new Set(familyIds);
   const relatedCaches = caches
     .filter((cache) => familyIdSet.has(cache.entry.id))
-    .map((cache) => ({ ...cache, entry: mergedEntry }));
+    .map((cache) => ({ ...cache, entry: mergedEntryWithPhoto }));
   if (relatedCaches.length > 0) {
     await db.dictionaryCache.bulkPut(relatedCaches);
   }
@@ -149,8 +192,9 @@ async function mergeWordFamilyEntriesInTransaction(
     db.entries.bulkDelete(duplicateIds),
     db.cards.bulkDelete(duplicateIds),
     db.personalNotes.bulkDelete(duplicateIds),
+    db.photos.bulkDelete(duplicateIds),
   ]);
-  return { entry: mergedEntry, changed: true };
+  return { entry: mergedEntryWithPhoto, changed: true };
 }
 
 export async function mergeWordFamilyEntries(
@@ -161,6 +205,7 @@ export async function mergeWordFamilyEntries(
     db.entries,
     db.cards,
     db.dictionaryCache,
+    db.photos,
     db.personalNotes,
     () => mergeWordFamilyEntriesInTransaction(entryId),
   );
@@ -174,22 +219,40 @@ export async function seedDatabase(): Promise<void> {
   await db.entries.bulkPut(
     starterEntries.map((entry, index) => {
       const existing = existingEntries[index];
+      if (!existing) {
+        return entry;
+      }
+      const savedPhoto =
+        existing.photo === undefined ? {} : { photo: existing.photo };
       if (
-        !existing ||
         entry.term.includes(" ") ||
         existing?.term.includes(" ") ||
         (!existing.forms && !existing.aliases && !existing.familyFetched)
       ) {
-        return entry;
+        return { ...entry, ...savedPhoto };
       }
       return {
         ...entry,
+        ...savedPhoto,
         ...(existing.forms ? { forms: existing.forms } : {}),
         ...(existing.aliases ? { aliases: existing.aliases } : {}),
         ...(existing.familyFetched ? { familyFetched: true } : {}),
       };
     }),
   );
+  const photoLookups: LexiPhotoLookup[] = existingEntries.flatMap((entry) =>
+    entry?.photo === undefined
+      ? []
+      : [{
+          entryId: entry.id,
+          term: entry.term,
+          photo: entry.photo,
+          fetchedAt: entry.photo?.fetchedAt ?? Date.now(),
+        }],
+  );
+  if (photoLookups.length > 0) {
+    await db.photos.bulkPut(photoLookups);
+  }
 
   const existingIds = new Set(await db.cards.toCollection().primaryKeys());
   const seedCards: LexiCard[] = starterEntries
@@ -207,6 +270,7 @@ export async function cleanupCachedOnlineEntries(): Promise<number> {
     db.entries,
     db.cards,
     db.dictionaryCache,
+    db.photos,
     db.personalNotes,
     async () => {
       const onlineEntries = await db.entries
@@ -244,6 +308,7 @@ export async function cleanupCachedOnlineEntries(): Promise<number> {
         db.entries.bulkDelete(removableIds),
         db.cards.bulkDelete(removableIds),
         db.dictionaryCache.bulkDelete(cacheTerms),
+        db.photos.bulkDelete(removableIds),
       ]);
       return removableIds.length;
     },
@@ -258,6 +323,7 @@ export async function resetDatabase(): Promise<void> {
       db.entries,
       db.cards,
       db.dictionaryCache,
+      db.photos,
       db.personalNotes,
       db.settings,
       db.searchHistory,
@@ -267,6 +333,7 @@ export async function resetDatabase(): Promise<void> {
         db.entries.clear(),
         db.cards.clear(),
         db.dictionaryCache.clear(),
+        db.photos.clear(),
         db.personalNotes.clear(),
         db.settings.clear(),
         db.searchHistory.clear(),
@@ -295,10 +362,28 @@ export async function upsertLexiEntries(
     db.entries,
     db.cards,
     db.dictionaryCache,
+    db.photos,
     db.personalNotes,
     async () => {
       for (const entry of entries) {
-        await db.entries.put(entry);
+        const existing = await db.entries.get(entry.id);
+        const existingPhoto =
+          existing?.photo !== undefined
+            ? existing.photo
+            : (await db.photos.get(entry.id))?.photo;
+        const persistedEntry =
+          entry.photo === undefined && existingPhoto !== undefined
+            ? { ...entry, photo: existingPhoto }
+            : entry;
+        await db.entries.put(persistedEntry);
+        if (persistedEntry.photo !== undefined) {
+          await db.photos.put({
+            entryId: persistedEntry.id,
+            term: persistedEntry.term,
+            photo: persistedEntry.photo,
+            fetchedAt: persistedEntry.photo?.fetchedAt ?? Date.now(),
+          });
+        }
         await getOrCreateLexiCard(entry.id);
       }
       const wordIds = new Set(
@@ -347,6 +432,7 @@ export async function toggleLexiCardSaved(
     db.entries,
     db.cards,
     db.dictionaryCache,
+    db.photos,
     db.personalNotes,
     async () => {
       const result =
@@ -375,6 +461,7 @@ export async function toggleLexiCardMastered(
     db.entries,
     db.cards,
     db.dictionaryCache,
+    db.photos,
     db.personalNotes,
     async () => {
       const result =

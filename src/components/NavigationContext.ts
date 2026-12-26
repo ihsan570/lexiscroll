@@ -9,7 +9,7 @@ export interface AppNavigation {
   closeProfile: () => void;
   registerBackAction: (
     id: string,
-    priority: "clip" | "modal",
+    priority: "note" | "clip" | "modal",
     action: (() => void) | null,
   ) => void;
 }

@@ -22,6 +22,28 @@ export interface WordForm {
 export type LexiEntryType = "word" | "idiom" | "phrasal_verb";
 export type LexiEntrySource = "bundled" | "api" | "custom";
 
+export interface LexiPhoto {
+  id: number;
+  url: string;
+  user: string;
+  pageURL: string;
+  fetchedAt: number;
+}
+
+export interface LexiPhotoNoMatch {
+  noMatch: true;
+  fetchedAt: number;
+}
+
+export type LexiPhotoMetadata = LexiPhoto | LexiPhotoNoMatch;
+
+export interface LexiPhotoLookup {
+  entryId: string;
+  term: string;
+  photo: LexiPhotoMetadata | null;
+  fetchedAt: number;
+}
+
 export interface LexiEntry {
   id: string;
   term: string;
@@ -36,6 +58,7 @@ export interface LexiEntry {
   forms?: WordForm[];
   aliases?: string[];
   familyFetched?: boolean;
+  photo?: LexiPhotoMetadata | null;
   frequencyRank?: number;
   source: LexiEntrySource;
   nuance?: "Separable" | "Inseparable" | "Literal" | "Figurative";

@@ -14,6 +14,8 @@ import type {
   FeedMixRatios,
   LexiCard,
   LexiEntry,
+  LexiPhotoLookup,
+  LexiPhotoMetadata,
   LexiSetting,
   PersonalNote,
   SearchHistoryItem,
@@ -107,6 +109,34 @@ function isWordForm(value: unknown): value is WordForm {
   );
 }
 
+function isPhotoMetadata(value: unknown): value is LexiPhotoMetadata | null {
+  if (value === null) {
+    return true;
+  }
+  if (!isRecord(value) || typeof value.fetchedAt !== "number") {
+    return false;
+  }
+  if (value.noMatch === true) {
+    return true;
+  }
+  const isHttpsUrl = (url: unknown) => {
+    if (typeof url !== "string") {
+      return false;
+    }
+    try {
+      return new URL(url).protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+  return (
+    typeof value.id === "number" &&
+    isHttpsUrl(value.url) &&
+    typeof value.user === "string" &&
+    isHttpsUrl(value.pageURL)
+  );
+}
+
 function isEntry(value: unknown): value is LexiEntry {
   return (
     isRecord(value) &&
@@ -125,7 +155,8 @@ function isEntry(value: unknown): value is LexiEntry {
       (Array.isArray(value.forms) && value.forms.every(isWordForm))) &&
     (value.aliases === undefined || isStringArray(value.aliases)) &&
     (value.familyFetched === undefined ||
-      typeof value.familyFetched === "boolean")
+      typeof value.familyFetched === "boolean") &&
+    (value.photo === undefined || isPhotoMetadata(value.photo))
   );
 }
 
@@ -480,10 +511,41 @@ export default function StatsView({ onResetFeedState }: StatsViewProps) {
           db.settings,
           db.personalNotes,
           db.dictionaryCache,
+          db.photos,
           db.searchHistory,
         ],
         async () => {
-          await db.entries.bulkPut(payload.entries);
+          const [existingEntries, existingPhotos] = await Promise.all([
+            db.entries.bulkGet(payload.entries.map((entry) => entry.id)),
+            db.photos.bulkGet(payload.entries.map((entry) => entry.id)),
+          ]);
+          const importedEntries = payload.entries.map((entry, index) => {
+            if (entry.photo !== undefined) {
+              return entry;
+            }
+            const savedPhoto =
+              existingEntries[index]?.photo !== undefined
+                ? existingEntries[index].photo
+                : existingPhotos[index]?.photo;
+            return savedPhoto === undefined
+              ? entry
+              : { ...entry, photo: savedPhoto };
+          });
+          await db.entries.bulkPut(importedEntries);
+          const photoLookups: LexiPhotoLookup[] = importedEntries.flatMap(
+            (entry) =>
+              entry.photo === undefined
+                ? []
+                : [{
+                    entryId: entry.id,
+                    term: entry.term,
+                    photo: entry.photo,
+                    fetchedAt: entry.photo?.fetchedAt ?? Date.now(),
+                  }],
+          );
+          if (photoLookups.length > 0) {
+            await db.photos.bulkPut(photoLookups);
+          }
           await db.cards.bulkPut(payload.cards);
           await db.settings.bulkPut(payload.settings);
           await db.personalNotes.bulkPut(payload.personalNotes);

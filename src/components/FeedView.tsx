@@ -34,6 +34,7 @@ import {
   selectDiverseFeedEntries,
   shuffleFeedItems,
 } from "../services/feedQueue";
+import { ensureEntryPhoto, hasPixabayApiKey } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type {
   FeedMixRatios,
@@ -333,6 +334,7 @@ export default function FeedView({
   const [appendError, setAppendError] = useState<string | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [autoPronounce, setAutoPronounce] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastKnownScrollTop = useRef(savedFeedState?.forYouScrollTop ?? 0);
   const forYouCardHeight = useRef(0);
@@ -344,6 +346,7 @@ export default function FeedView({
   const previousActiveTab = useRef<AppTab | null>(null);
   const previousScope = useRef(scope);
   const cardRefs = useRef(new Map<string, HTMLElement>());
+  const photoRequests = useRef(new Set<string>());
   const lastInitialTarget = useRef<string | null>(null);
   const lastAutoPronounced = useRef<string | null>(null);
   const batchIndex = useRef(1);
@@ -428,6 +431,57 @@ export default function FeedView({
     () => new Map(cards.map((card) => [card.entryId, card])),
     [cards],
   );
+  const entriesById = useMemo(
+    () => new Map(entries.map((entry) => [entry.id, entry])),
+    [entries],
+  );
+
+  useEffect(() => {
+    const updateOnlineStatus = () => setIsOnline(navigator.onLine);
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
+    return () => {
+      window.removeEventListener("online", updateOnlineStatus);
+      window.removeEventListener("offline", updateOnlineStatus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !hasPixabayApiKey ||
+      (activeTab !== "feed" && !onBack)
+    ) {
+      return;
+    }
+
+    const nearbyItems = feedItems.slice(activeIndex, activeIndex + 3);
+    for (const item of nearbyItems) {
+      const entry = entriesById.get(item.entry.id) ?? item.entry;
+      if (
+        entry.photo === null ||
+        (entry.photo && "noMatch" in entry.photo) ||
+        photoRequests.current.has(entry.id)
+      ) {
+        continue;
+      }
+
+      photoRequests.current.add(entry.id);
+      void ensureEntryPhoto(entry, upsertEntries)
+        .catch((error: unknown) => {
+          console.error(`Could not load a photo for "${entry.term}".`, error);
+        })
+        .finally(() => photoRequests.current.delete(entry.id));
+    }
+  }, [
+    activeIndex,
+    activeTab,
+    entriesById,
+    feedItems,
+    isOnline,
+    onBack,
+    upsertEntries,
+  ]);
 
   const persistForYouState = useCallback(
     (
@@ -1049,6 +1103,15 @@ export default function FeedView({
             {feedItems.map((item, index) => {
               const { entry } = item;
               const card = cardsByEntry.get(entry.id);
+              const photoEntry = entriesById.get(entry.id) ?? entry;
+              const photoMetadata = photoEntry.photo;
+              const photo =
+                isOnline &&
+                hasPixabayApiKey &&
+                photoMetadata &&
+                !("noMatch" in photoMetadata)
+                  ? photoMetadata
+                  : undefined;
               return (
                 <article
                   key={item.key}
@@ -1062,6 +1125,29 @@ export default function FeedView({
                   className="feed-card"
                   data-entry-id={entry.id}
                 >
+                {photo && (
+                  <>
+                    <img
+                      className="feed-card__photo"
+                      src={photo.url}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
+                    />
+                    <div className="feed-card__photo-scrim" aria-hidden="true" />
+                    <a
+                      className="feed-card__photo-credit"
+                      href={photo.pageURL}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Photo by ${photo.user} on Pixabay`}
+                    >
+                      Photo by {photo.user} · Pixabay
+                    </a>
+                  </>
+                )}
                 <div className="feed-card__topline">
                   <span className="feed-status">
                     <span

@@ -34,6 +34,8 @@ jobs:
 
       - name: Build web app
         run: npm run build
+        env:
+          VITE_PIXABAY_API_KEY: ${{ secrets.VITE_PIXABAY_API_KEY }}
 
       - name: Sync Capacitor Android project
         run: npx cap sync android

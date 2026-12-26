@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
   Check,
+  NotebookPen,
   Volume2,
+  X,
 } from "lucide-react";
 import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
@@ -18,6 +20,7 @@ import {
   enrichDictionaryEntry,
   fetchDictionaryEntry,
 } from "../services/dictionaryApi";
+import { ensureEntryPhoto, hasPixabayApiKey } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type { LexiEntry } from "../types/lexiscroll";
 import { wordStemsMatch } from "../utils/wordForms";
@@ -71,7 +74,7 @@ export default function WordProfile({
   onBack,
 }: WordProfileProps) {
   const { entries, cards, refreshData, upsertEntries } = useAppData();
-  const { openProfile } = useAppNavigation();
+  const { openProfile, registerBackAction } = useAppNavigation();
   const lookupTerm = getLookupTerm(id);
   const contextualEntry =
     entries.find((item) => item.id === id) ??
@@ -103,13 +106,59 @@ export default function WordProfile({
   const [noteState, setNoteState] = useState<{ id: string; text: string } | null>(
     null,
   );
+  const note = noteState?.id === entryId ? noteState.text : "";
   const [noteSaved, setNoteSaved] = useState(true);
+  const isNoteSaved = noteState?.id === entryId ? noteSaved : true;
+  const [noteSheetEntryId, setNoteSheetEntryId] = useState<string | null>(null);
+  const noteSheetOpen = noteSheetEntryId === entryId;
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const noteBackActionId = useId();
   const [actionError, setActionError] = useState<string | null>(null);
   const [findingFormsForTerm, setFindingFormsForTerm] = useState<string | null>(
     null,
   );
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const familyDiscoveryStarted = useRef(new Set<string>());
+  const photoLookupStarted = useRef(new Set<string>());
+
+  const saveNote = useCallback(async (): Promise<boolean> => {
+    if (isSavingNote) {
+      return true;
+    }
+    setIsSavingNote(true);
+    try {
+      await db.personalNotes.put({
+        entryId,
+        note,
+        updatedAt: Date.now(),
+      });
+      setNoteState({ id: entryId, text: note });
+      setNoteSaved(true);
+      setActionError(null);
+      return true;
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "Could not save this note.",
+      );
+      return false;
+    } finally {
+      setIsSavingNote(false);
+    }
+  }, [
+    entryId,
+    isSavingNote,
+    note,
+    setActionError,
+    setIsSavingNote,
+    setNoteSaved,
+    setNoteState,
+  ]);
+
+  const closeNoteSheet = useCallback(async () => {
+    if (await saveNote()) {
+      setNoteSheetEntryId(null);
+    }
+  }, [saveNote, setNoteSheetEntryId]);
 
   useEffect(() => {
     let active = true;
@@ -204,6 +253,24 @@ export default function WordProfile({
       window.removeEventListener("offline", updateOnlineStatus);
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      !entry ||
+      !isOnline ||
+      !hasPixabayApiKey ||
+      photoLookupStarted.current.has(entry.id)
+    ) {
+      return;
+    }
+
+    photoLookupStarted.current.add(entry.id);
+    void ensureEntryPhoto(entry, upsertEntries)
+      .catch((error: unknown) => {
+        console.error(`Could not load a photo for "${entry.term}".`, error);
+      })
+      .finally(() => photoLookupStarted.current.delete(entry.id));
+  }, [entry, isOnline, upsertEntries]);
 
   useEffect(() => {
     const currentEntry = entry;
@@ -337,6 +404,20 @@ export default function WordProfile({
   }, [entryId]);
 
   useEffect(() => {
+    registerBackAction(
+      noteBackActionId,
+      "note",
+      noteSheetOpen ? () => void closeNoteSheet() : null,
+    );
+    return () => registerBackAction(noteBackActionId, "note", null);
+  }, [
+    closeNoteSheet,
+    noteBackActionId,
+    noteSheetOpen,
+    registerBackAction,
+  ]);
+
+  useEffect(() => {
     if (
       !entry ||
       entry.source !== "api" ||
@@ -416,7 +497,6 @@ export default function WordProfile({
     );
   }
 
-  const note = noteState?.id === entryId ? noteState.text : "";
   const status = card?.mastered
     ? "Mastered"
     : card?.saved || card?.reviewCount
@@ -458,6 +538,13 @@ export default function WordProfile({
         ),
     ),
   ];
+  const profilePhoto =
+    isOnline &&
+    hasPixabayApiKey &&
+    entry.photo &&
+    !("noMatch" in entry.photo)
+      ? entry.photo
+      : undefined;
 
   const runAction = async (action: "save" | "master") => {
     try {
@@ -482,23 +569,6 @@ export default function WordProfile({
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : "Could not play pronunciation.",
-      );
-    }
-  };
-
-  const saveNote = async () => {
-    try {
-      await db.personalNotes.put({
-        entryId,
-        note,
-        updatedAt: Date.now(),
-      });
-      setNoteState({ id: entryId, text: note });
-      setNoteSaved(true);
-      setActionError(null);
-    } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : "Could not save this note.",
       );
     }
   };
@@ -529,7 +599,31 @@ export default function WordProfile({
 
   return (
     <section className="profile-page" aria-label="Word profile">
-      <header className="profile-header">
+      {profilePhoto && (
+        <div className="profile-hero">
+          <img
+            className="profile-hero__image"
+            src={profilePhoto.url}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            draggable={false}
+          />
+          <div className="profile-hero__scrim" aria-hidden="true" />
+          <a
+            className="profile-hero__credit"
+            href={profilePhoto.pageURL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Photo by ${profilePhoto.user} on Pixabay`}
+          >
+            Photo by {profilePhoto.user} · Pixabay
+          </a>
+        </div>
+      )}
+      <header
+        className={`profile-header${profilePhoto ? " profile-header--photo" : ""}`}
+      >
         <button
           type="button"
           className="icon-button"
@@ -755,27 +849,6 @@ export default function WordProfile({
                 ))
               )}
             </section>
-            <section className="profile-section">
-              <h2>Personal note</h2>
-              <textarea
-                className="profile-note"
-                value={note}
-                onChange={(event) => {
-                  setNoteState({ id: entryId, text: event.target.value });
-                  setNoteSaved(false);
-                }}
-                placeholder="Add a note about how you use this word…"
-                rows={4}
-              />
-              <button
-                className="profile-note__save"
-                type="button"
-                disabled={noteSaved}
-                onClick={() => void saveNote()}
-              >
-                {noteSaved ? "Saved" : "Save note"}
-              </button>
-            </section>
             {entry.tags.length > 0 && (
               <div className="tag-row" aria-label="Categories">
                 {entry.tags.map((tag) => (
@@ -839,6 +912,82 @@ export default function WordProfile({
           </section>
         )}
       </article>
+
+      <button
+        className="profile-note-fab"
+        type="button"
+        aria-label="Open personal note"
+        aria-haspopup="dialog"
+        aria-expanded={noteSheetOpen}
+        onClick={() => setNoteSheetEntryId(entryId)}
+      >
+        <NotebookPen size={21} />
+        {isNoteSaved && note.trim() && (
+          <span className="profile-note-fab__dot" />
+        )}
+      </button>
+
+      {noteSheetOpen && (
+        <div
+          className="profile-note-scrim"
+          onClick={() => void closeNoteSheet()}
+        >
+          <section
+            className="profile-note-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-note-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="profile-note-sheet__header">
+              <h2 id="profile-note-title">Personal note</h2>
+              <button
+                className="profile-note-sheet__close"
+                type="button"
+                aria-label="Save and close personal note"
+                onClick={() => void closeNoteSheet()}
+              >
+                <X size={20} />
+              </button>
+            </header>
+            <textarea
+              className="profile-note"
+              value={note}
+              onChange={(event) => {
+                setNoteState({ id: entryId, text: event.target.value });
+                setNoteSaved(false);
+              }}
+              placeholder="Add a note about how you use this word..."
+              rows={5}
+              disabled={isSavingNote}
+              autoFocus
+            />
+            {actionError && (
+              <p className="profile-error" role="alert">
+                {actionError}
+              </p>
+            )}
+            <footer className="profile-note-sheet__footer">
+              <span
+                className={`profile-note-sheet__status ${
+                  isNoteSaved ? "is-saved" : ""
+                }`}
+                role="status"
+              >
+                {isNoteSaved ? "Saved" : "Unsaved changes"}
+              </span>
+              <button
+                className="profile-note-sheet__done"
+                type="button"
+                disabled={isSavingNote}
+                onClick={() => void closeNoteSheet()}
+              >
+                {isSavingNote ? "Saving…" : "Done"}
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
 
       {actionError && (
         <p className="profile-error" role="alert">

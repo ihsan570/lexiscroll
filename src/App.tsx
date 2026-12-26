@@ -111,7 +111,10 @@ function App() {
   const activeTabRef = useRef(activeTab);
   const profileStackRef = useRef(profileStack);
   const backActionsRef = useRef(
-    new Map<string, { priority: "clip" | "modal"; action: () => void }>(),
+    new Map<string, {
+      priority: "note" | "clip" | "modal";
+      action: () => void;
+    }>(),
   );
   const [entries, setEntries] = useState<LexiEntry[]>([]);
   const [cards, setCards] = useState<LexiCard[]>([]);
@@ -219,7 +222,7 @@ function App() {
   const registerBackAction = useCallback(
     (
       id: string,
-      priority: "clip" | "modal",
+      priority: "note" | "clip" | "modal",
       action: (() => void) | null,
     ) => {
       if (action) {
@@ -240,6 +243,13 @@ function App() {
     let listener: { remove: () => Promise<void> } | null = null;
     CapApp.addListener("backButton", () => {
       const actions = Array.from(backActionsRef.current.values());
+      for (let index = actions.length - 1; index >= 0; index -= 1) {
+        if (actions[index].priority === "note") {
+          actions[index].action();
+          return;
+        }
+      }
+
       for (let index = actions.length - 1; index >= 0; index -= 1) {
         if (actions[index].priority === "clip") {
           actions[index].action();
