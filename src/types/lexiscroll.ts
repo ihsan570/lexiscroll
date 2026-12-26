@@ -22,7 +22,7 @@ export interface WordForm {
 export type LexiEntryType = "word" | "idiom" | "phrasal_verb";
 export type LexiEntrySource = "bundled" | "api" | "custom";
 
-export type LexiPhotoSource = "pixabay" | "openverse";
+export type LexiPhotoSource = "pixabay" | "openverse" | "wikimedia";
 
 export interface LexiPhoto {
   source: LexiPhotoSource;

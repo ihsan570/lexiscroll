@@ -34,12 +34,13 @@ import {
   selectDiverseFeedEntries,
   shuffleFeedItems,
 } from "../services/feedQueue";
-import { ensureEntryPhoto } from "../services/photoApi";
+import { ensureEntryPhoto, recoverEntryPhoto } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type {
   FeedMixRatios,
   LexiCard,
   LexiEntry,
+  LexiPhoto,
 } from "../types/lexiscroll";
 
 export interface FeedViewFilter {
@@ -338,6 +339,7 @@ export default function FeedView({
   const [failedPhotoUrls, setFailedPhotoUrls] = useState<Set<string>>(
     () => new Set(),
   );
+  const photoFallbacksStarted = useRef(new Set<string>());
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastKnownScrollTop = useRef(savedFeedState?.forYouScrollTop ?? 0);
   const forYouCardHeight = useRef(0);
@@ -438,6 +440,24 @@ export default function FeedView({
     () => new Map(entries.map((entry) => [entry.id, entry])),
     [entries],
   );
+  const recoverFailedPhoto = useCallback(
+    (entry: LexiEntry, photo: LexiPhoto) => {
+      const fallbackKey = `${entry.id}\u0000${photo.source}`;
+      if (photoFallbacksStarted.current.has(fallbackKey)) {
+        return;
+      }
+      photoFallbacksStarted.current.add(fallbackKey);
+      void recoverEntryPhoto(
+        entry,
+        photo.source,
+        photo.url,
+        upsertEntries,
+      ).catch((error: unknown) => {
+        console.error(`Could not recover a photo for "${entry.term}".`, error);
+      });
+    },
+    [upsertEntries],
+  );
 
   useEffect(() => {
     const updateOnlineStatus = () => setIsOnline(navigator.onLine);
@@ -457,9 +477,18 @@ export default function FeedView({
       return;
     }
 
-    const nearbyItems = feedItems.slice(activeIndex, activeIndex + 3);
+    const nearbyItems = feedItems.slice(activeIndex, activeIndex + 2);
     for (const item of nearbyItems) {
       const entry = entriesById.get(item.entry.id) ?? item.entry;
+      const photo = entry.photo;
+      if (
+        photo &&
+        !("noMatch" in photo) &&
+        failedPhotoUrls.has(photo.url)
+      ) {
+        recoverFailedPhoto(entry, photo);
+        continue;
+      }
       if (
         photoRequests.current.has(entry.id)
       ) {
@@ -477,10 +506,12 @@ export default function FeedView({
     activeIndex,
     activeTab,
     entriesById,
+    failedPhotoUrls,
     feedItems,
     isOnline,
     onBack,
     upsertEntries,
+    recoverFailedPhoto,
   ]);
 
   const persistForYouState = useCallback(
@@ -1153,9 +1184,14 @@ export default function FeedView({
                       href={visiblePhoto.pageURL}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label={`Photo by ${visiblePhoto.user} on ${visiblePhoto.source === "openverse" ? "Openverse" : "Pixabay"}`}
+                      aria-label={`Photo by ${visiblePhoto.user} on ${visiblePhoto.source === "openverse" ? "Openverse" : visiblePhoto.source === "wikimedia" ? "Wikimedia Commons" : "Pixabay"}`}
                     >
-                      Photo by {visiblePhoto.user} · {visiblePhoto.source === "openverse" ? "Openverse" : "Pixabay"}
+                      Photo by {visiblePhoto.user} ·{" "}
+                      {visiblePhoto.source === "openverse"
+                        ? "Openverse"
+                        : visiblePhoto.source === "wikimedia"
+                          ? "Wikimedia Commons"
+                          : "Pixabay"}
                     </a>
                   </>
                 )}

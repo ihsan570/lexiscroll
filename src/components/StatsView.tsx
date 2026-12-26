@@ -131,7 +131,10 @@ function isPhotoMetadata(value: unknown): value is LexiPhotoMetadata | null {
       value.noMatchSources === undefined ||
       (Array.isArray(value.noMatchSources) &&
         value.noMatchSources.every(
-          (source) => source === "pixabay" || source === "openverse",
+          (source) =>
+            source === "pixabay" ||
+            source === "openverse" ||
+            source === "wikimedia",
         ))
     );
   }
@@ -139,7 +142,8 @@ function isPhotoMetadata(value: unknown): value is LexiPhotoMetadata | null {
     (typeof value.id === "string" || typeof value.id === "number") &&
     (value.source === undefined ||
       value.source === "pixabay" ||
-      value.source === "openverse") &&
+      value.source === "openverse" ||
+      value.source === "wikimedia") &&
     isHttpsUrl(value.url) &&
     typeof value.user === "string" &&
     isHttpsUrl(value.pageURL)

@@ -30,10 +30,31 @@ interface OpenverseResponse {
   results: unknown[];
 }
 
+type PhotoSource = LexiPhotoSource;
+
+class PhotoHttpError extends Error {
+  readonly source: PhotoSource;
+  readonly status: number;
+
+  constructor(source: PhotoSource, status: number) {
+    const name =
+      source === "pixabay"
+        ? "Pixabay"
+        : source === "openverse"
+          ? "Openverse"
+          : "Wikimedia Commons";
+    super(`${name} lookup failed with HTTP ${status}.`);
+    this.source = source;
+    this.status = status;
+  }
+}
+
 const MAX_PHOTO_AGE = 24 * 60 * 60 * 1000;
 const PIXABAY_TIMEOUT = 8_000;
+const SOURCE_COOLDOWN = 60_000;
 const PIXABAY_API_KEY = import.meta.env.VITE_PIXABAY_API_KEY?.trim();
-const PHOTO_SOURCES: LexiPhotoSource[] = ["pixabay", "openverse"];
+const PHOTO_SOURCES: PhotoSource[] = ["pixabay", "openverse", "wikimedia"];
+const sourceCooldownUntil: Partial<Record<PhotoSource, number>> = {};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -61,7 +82,48 @@ function isPixabayHit(value: unknown): value is PixabayHit {
 }
 
 function isPhotoSource(value: unknown): value is LexiPhotoSource {
-  return value === "pixabay" || value === "openverse";
+  return (
+    value === "pixabay" ||
+    value === "openverse" ||
+    value === "wikimedia"
+  );
+}
+
+function getCooldownDuration(response: Response): number {
+  const retryAfter = response.headers.get("Retry-After");
+  if (retryAfter !== null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.max(SOURCE_COOLDOWN, seconds * 1000);
+    }
+    const retryAt = Date.parse(retryAfter);
+    if (Number.isFinite(retryAt)) {
+      return Math.max(SOURCE_COOLDOWN, retryAt - Date.now());
+    }
+  }
+  return SOURCE_COOLDOWN;
+}
+
+function createPhotoHttpError(
+  source: PhotoSource,
+  response: Response,
+): PhotoHttpError {
+  if (response.status === 429) {
+    sourceCooldownUntil[source] = Date.now() + getCooldownDuration(response);
+  }
+  return new PhotoHttpError(source, response.status);
+}
+
+function isSourceCoolingDown(source: PhotoSource): boolean {
+  const cooldownUntil = sourceCooldownUntil[source];
+  if (cooldownUntil === undefined) {
+    return false;
+  }
+  if (cooldownUntil <= Date.now()) {
+    delete sourceCooldownUntil[source];
+    return false;
+  }
+  return true;
 }
 
 function isOpenverseImage(value: unknown): value is OpenverseImage {
@@ -102,7 +164,7 @@ async function fetchPixabay(
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) {
-      throw new Error(`Pixabay lookup failed with HTTP ${response.status}.`);
+      throw createPhotoHttpError("pixabay", response);
     }
 
     const payload: unknown = await response.json();
@@ -131,7 +193,7 @@ async function fetchOpenverse(term: string): Promise<OpenverseResponse> {
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) {
-      throw new Error(`Openverse lookup failed with HTTP ${response.status}.`);
+      throw createPhotoHttpError("openverse", response);
     }
 
     const payload: unknown = await response.json();
@@ -142,6 +204,77 @@ async function fetchOpenverse(term: string): Promise<OpenverseResponse> {
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("Openverse lookup timed out after 8 seconds.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchWikimedia(term: string): Promise<LexiPhoto | undefined> {
+  const url = new URL("https://commons.wikimedia.org/w/api.php");
+  url.searchParams.set("action", "query");
+  url.searchParams.set("generator", "search");
+  url.searchParams.set("gsrnamespace", "6");
+  url.searchParams.set("gsrsearch", term);
+  url.searchParams.set("gsrlimit", "3");
+  url.searchParams.set("prop", "imageinfo");
+  url.searchParams.set("iiprop", "url|user");
+  url.searchParams.set("iiurlwidth", "800");
+  url.searchParams.set("format", "json");
+  url.searchParams.set("origin", "*");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PIXABAY_TIMEOUT);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw createPhotoHttpError("wikimedia", response);
+    }
+    const payload: unknown = await response.json();
+    if (!isRecord(payload) || !isRecord(payload.query)) {
+      throw new Error("Wikimedia Commons returned an invalid response.");
+    }
+    const pages = payload.query.pages;
+    if (!isRecord(pages)) {
+      return undefined;
+    }
+    for (const value of Object.values(pages)) {
+      if (
+        !isRecord(value) ||
+        typeof value.pageid !== "number" ||
+        typeof value.title !== "string" ||
+        !Array.isArray(value.imageinfo)
+      ) {
+        continue;
+      }
+      for (const imageInfo of value.imageinfo) {
+        if (!isRecord(imageInfo)) {
+          continue;
+        }
+        const imageUrl = isHttpsUrl(imageInfo.thumburl)
+          ? imageInfo.thumburl
+          : imageInfo.url;
+        if (!isHttpsUrl(imageUrl)) {
+          continue;
+        }
+        return {
+          source: "wikimedia",
+          id: String(value.pageid),
+          url: imageUrl,
+          user:
+            typeof imageInfo.user === "string"
+              ? imageInfo.user
+              : "Wikimedia Commons",
+          pageURL: `https://commons.wikimedia.org/wiki/${encodeURIComponent(value.title)}`,
+          fetchedAt: Date.now(),
+        };
+      }
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("Wikimedia Commons lookup timed out after 8 seconds.");
     }
     throw error;
   } finally {
@@ -178,6 +311,109 @@ function toOpenversePhoto(
     pageURL: image.foreign_landing_url,
     fetchedAt,
   };
+}
+
+async function fetchFirstPhoto(
+  source: PhotoSource,
+  term: string,
+): Promise<LexiPhoto | undefined> {
+  if (source === "pixabay") {
+    if (!PIXABAY_API_KEY) {
+      return undefined;
+    }
+    const response = await fetchPixabay({
+      q: term,
+      image_type: "photo",
+      orientation: "vertical",
+      safesearch: "true",
+      per_page: "3",
+    });
+    const firstHit = response.hits[0];
+    if (firstHit === undefined) {
+      return undefined;
+    }
+    if (!isPixabayHit(firstHit)) {
+      throw new Error("Pixabay returned an invalid image result.");
+    }
+    return toPixabayPhoto(firstHit, Date.now());
+  }
+
+  if (source === "openverse") {
+    const response = await fetchOpenverse(term);
+    const firstImage = response.results[0];
+    if (firstImage === undefined) {
+      return undefined;
+    }
+    if (!isOpenverseImage(firstImage)) {
+      throw new Error("Openverse returned an invalid image result.");
+    }
+    return toOpenversePhoto(firstImage, Date.now());
+  }
+  return fetchWikimedia(term);
+}
+
+function getPhotoSourceName(source: PhotoSource): string {
+  return source === "pixabay"
+    ? "Pixabay"
+    : source === "openverse"
+      ? "Openverse"
+      : "Wikimedia Commons";
+}
+
+interface PhotoSearchResult {
+  photo?: LexiPhoto;
+  noMatchSources: Set<PhotoSource>;
+  rateLimited: boolean;
+  attempted: boolean;
+}
+
+async function searchPhotoSources(
+  term: string,
+  skippedSources: ReadonlySet<PhotoSource> = new Set(),
+  knownNoMatchSources: ReadonlySet<PhotoSource> = new Set(),
+): Promise<PhotoSearchResult> {
+  const noMatchSources = new Set(knownNoMatchSources);
+  let rateLimited = false;
+  let attempted = false;
+
+  for (const source of PHOTO_SOURCES) {
+    if (
+      skippedSources.has(source) ||
+      noMatchSources.has(source) ||
+      (source === "pixabay" && !PIXABAY_API_KEY)
+    ) {
+      continue;
+    }
+    if (isSourceCoolingDown(source)) {
+      rateLimited = true;
+      continue;
+    }
+
+    attempted = true;
+    try {
+      const photo = await fetchFirstPhoto(source, term);
+      if (photo) {
+        return { photo, noMatchSources, rateLimited, attempted };
+      }
+      noMatchSources.add(source);
+    } catch (error) {
+      if (error instanceof PhotoHttpError && error.status === 429) {
+        rateLimited = true;
+        console.warn(
+          `${getPhotoSourceName(source)} is rate-limited; cooling it down before retrying.`,
+          error,
+        );
+        continue;
+      }
+      noMatchSources.add(source);
+      console.warn(
+        `${getPhotoSourceName(source)} lookup failed for "${term}".`,
+        error,
+      );
+    }
+  }
+
+  return { noMatchSources, rateLimited, attempted };
 }
 
 function normalizePhotoMetadata(
@@ -237,6 +473,7 @@ function photoMetadataMatches(
       stored.noMatch === true &&
       Array.isArray(storedSources) &&
       storedSources.every(isPhotoSource) &&
+      stored.fetchedAt === normalized.fetchedAt &&
       storedSources.length === normalized.noMatchSources?.length &&
       normalized.noMatchSources?.every(
         (source) => storedSources.includes(source),
@@ -254,11 +491,7 @@ function photoMetadataMatches(
 }
 
 function isRecentPhoto(photo: LexiPhoto, now: number): boolean {
-  return (
-    (photo.source !== "pixabay" ||
-      !photo.url.toLowerCase().includes("pixabay.com/get/")) &&
-    now - photo.fetchedAt < MAX_PHOTO_AGE
-  );
+  return now - photo.fetchedAt < MAX_PHOTO_AGE;
 }
 
 async function persistPhoto(
@@ -296,6 +529,13 @@ export async function ensureEntryPhoto(
       noMatchSources: ["pixabay"],
     };
   }
+  if (
+    savedPhoto &&
+    "noMatch" in savedPhoto &&
+    Date.now() - savedPhoto.fetchedAt >= MAX_PHOTO_AGE
+  ) {
+    savedPhoto = undefined;
+  }
 
   if (
     savedPhoto &&
@@ -314,123 +554,138 @@ export async function ensureEntryPhoto(
     }
 
     if (savedPhoto.source === "pixabay") {
-      if (!PIXABAY_API_KEY) {
-        return currentEntry;
-      }
-      try {
-        const refreshed = await fetchPixabay({ id: savedPhoto.id });
-        const hit = refreshed.hits.find(
-          (candidate) =>
-            isPixabayHit(candidate) &&
-            String(candidate.id) === savedPhoto.id,
-        );
-        return hit && isPixabayHit(hit)
-          ? persistPhoto(
+      if (PIXABAY_API_KEY && !isSourceCoolingDown("pixabay")) {
+        try {
+          const refreshed = await fetchPixabay({ id: savedPhoto.id });
+          const hit = refreshed.hits.find(
+            (candidate) =>
+              isPixabayHit(candidate) &&
+              String(candidate.id) === savedPhoto.id,
+          );
+          if (hit && isPixabayHit(hit)) {
+            return persistPhoto(
               currentEntry,
               toPixabayPhoto(hit, Date.now()),
               upsertEntries,
-            )
-          : currentEntry;
-      } catch (error) {
-        console.warn(
-          `Could not refresh the saved Pixabay image for "${entry.term}".`,
-          error,
-        );
-        return currentEntry;
+            );
+          }
+        } catch (error) {
+          console.warn(
+            `Could not refresh the saved Pixabay image for "${entry.term}".`,
+            error,
+          );
+        }
       }
-    }
-
-    try {
-      const refreshed = await fetchOpenverse(currentEntry.term);
-      const image = refreshed.results.find(
-        (candidate) =>
-          isOpenverseImage(candidate) && candidate.id === savedPhoto.id,
-      );
-      return image && isOpenverseImage(image)
-        ? persistPhoto(
+    } else if (
+      savedPhoto.source === "openverse" &&
+      !isSourceCoolingDown("openverse")
+    ) {
+      try {
+        const refreshed = await fetchOpenverse(currentEntry.term);
+        const image = refreshed.results.find(
+          (candidate) =>
+            isOpenverseImage(candidate) && candidate.id === savedPhoto.id,
+        );
+        if (image && isOpenverseImage(image)) {
+          return persistPhoto(
             currentEntry,
             toOpenversePhoto(image, Date.now()),
             upsertEntries,
-          )
-        : currentEntry;
-    } catch (error) {
-      console.warn(
-        `Could not refresh the saved Openverse image for "${entry.term}".`,
-        error,
-      );
-      return currentEntry;
+          );
+        }
+      } catch (error) {
+        console.warn(
+          `Could not refresh the saved Openverse image for "${entry.term}".`,
+          error,
+        );
+      }
     }
+
+    const skippedSources =
+      savedPhoto.source === "wikimedia"
+        ? new Set<PhotoSource>()
+        : new Set<PhotoSource>([savedPhoto.source]);
+    const fallback = await searchPhotoSources(
+      currentEntry.term,
+      skippedSources,
+    );
+    return fallback.photo
+      ? persistPhoto(currentEntry, fallback.photo, upsertEntries)
+      : currentEntry;
   }
 
-  const failedSources = new Set(
-    savedPhoto?.noMatchSources ?? [],
-  );
+  const failedSources = new Set(savedPhoto?.noMatchSources ?? []);
   if (savedPhoto && "noMatch" in savedPhoto && !savedPhoto.noMatchSources) {
     failedSources.add("pixabay");
   }
 
-  if (PIXABAY_API_KEY && !failedSources.has("pixabay")) {
-    try {
-      const response = await fetchPixabay({
-        q: currentEntry.term,
-        image_type: "photo",
-        orientation: "vertical",
-        safesearch: "true",
-        per_page: "3",
-      });
-      const firstHit = response.hits[0];
-      if (firstHit !== undefined) {
-        if (!isPixabayHit(firstHit)) {
-          throw new Error("Pixabay returned an invalid image result.");
-        }
-        return persistPhoto(
-          currentEntry,
-          toPixabayPhoto(firstHit, Date.now()),
-          upsertEntries,
-        );
-      }
-      failedSources.add("pixabay");
-    } catch (error) {
-      console.warn(
-        `Pixabay lookup failed for "${currentEntry.term}"; trying Openverse.`,
-        error,
-      );
-      failedSources.add("pixabay");
-    }
+  const search = await searchPhotoSources(
+    currentEntry.term,
+    failedSources,
+    failedSources,
+  );
+  if (search.photo) {
+    return persistPhoto(currentEntry, search.photo, upsertEntries);
   }
-
-  if (!failedSources.has("openverse")) {
-    try {
-      const response = await fetchOpenverse(currentEntry.term);
-      const firstImage = response.results[0];
-      if (firstImage !== undefined) {
-        if (!isOpenverseImage(firstImage)) {
-          throw new Error("Openverse returned an invalid image result.");
-        }
-        return persistPhoto(
-          currentEntry,
-          toOpenversePhoto(firstImage, Date.now()),
-          upsertEntries,
-        );
-      }
-      failedSources.add("openverse");
-    } catch (error) {
-      console.warn(
-        `Openverse lookup failed for "${currentEntry.term}".`,
-        error,
-      );
-      failedSources.add("openverse");
-    }
+  if (search.rateLimited || !search.attempted) {
+    return currentEntry;
   }
 
   const noMatch: LexiPhotoNoMatch = {
     noMatch: true,
     fetchedAt: Date.now(),
     noMatchSources: PHOTO_SOURCES.filter((source) =>
-      failedSources.has(source),
+      search.noMatchSources.has(source),
     ),
   };
-  return photoMetadataMatches(currentEntry.photo, noMatch)
-    ? currentEntry
-    : persistPhoto(currentEntry, noMatch, upsertEntries);
+  return persistPhoto(currentEntry, noMatch, upsertEntries);
+}
+
+export async function recoverEntryPhoto(
+  entry: LexiEntry,
+  failedSource: LexiPhotoSource,
+  failedUrl: string,
+  upsertEntries: (entries: LexiEntry[]) => Promise<void>,
+): Promise<LexiEntry> {
+  if (!navigator.onLine) {
+    return entry;
+  }
+
+  const storedEntry = (await db.entries.get(entry.id)) ?? entry;
+  const photoLookup = await db.photos.get(entry.id);
+  const rawSavedPhoto =
+    storedEntry.photo !== undefined
+      ? storedEntry.photo
+      : photoLookup?.photo;
+  const savedPhoto = normalizePhotoMetadata(rawSavedPhoto);
+  if (
+    !savedPhoto ||
+    "noMatch" in savedPhoto ||
+    savedPhoto.source !== failedSource ||
+    savedPhoto.url !== failedUrl
+  ) {
+    return storedEntry;
+  }
+
+  const failedSources = new Set<PhotoSource>([failedSource]);
+  const search = await searchPhotoSources(
+    storedEntry.term,
+    failedSources,
+    failedSources,
+  );
+  if (search.photo) {
+    return persistPhoto(storedEntry, search.photo, upsertEntries);
+  }
+  if (search.rateLimited || !search.attempted) {
+    return storedEntry;
+  }
+
+  const noMatch: LexiPhotoNoMatch = {
+    noMatch: true,
+    fetchedAt: Date.now(),
+    noMatchSources: PHOTO_SOURCES.filter((source) =>
+      search.noMatchSources.has(source),
+    ),
+  };
+  return persistPhoto(storedEntry, noMatch, upsertEntries);
 }

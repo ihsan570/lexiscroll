@@ -20,7 +20,7 @@ import {
   enrichDictionaryEntry,
   fetchDictionaryEntry,
 } from "../services/dictionaryApi";
-import { ensureEntryPhoto } from "../services/photoApi";
+import { ensureEntryPhoto, recoverEntryPhoto } from "../services/photoApi";
 import { speakText } from "../services/tts";
 import type { LexiEntry } from "../types/lexiscroll";
 import { wordStemsMatch } from "../utils/wordForms";
@@ -121,6 +121,7 @@ export default function WordProfile({
   const [failedPhotoUrls, setFailedPhotoUrls] = useState<Set<string>>(
     () => new Set(),
   );
+  const photoFallbacksStarted = useRef(new Set<string>());
   const familyDiscoveryStarted = useRef(new Set<string>());
   const photoLookupStarted = useRef(new Set<string>());
 
@@ -611,6 +612,7 @@ export default function WordProfile({
             decoding="async"
             draggable={false}
             onError={() => {
+              const fallbackKey = `${entry.id}\u0000${profilePhoto.source}`;
               setFailedPhotoUrls((current) => {
                 if (current.has(profilePhoto.url)) {
                   return current;
@@ -618,6 +620,21 @@ export default function WordProfile({
                 const next = new Set(current);
                 next.add(profilePhoto.url);
                 return next;
+              });
+              if (photoFallbacksStarted.current.has(fallbackKey)) {
+                return;
+              }
+              photoFallbacksStarted.current.add(fallbackKey);
+              void recoverEntryPhoto(
+                entry,
+                profilePhoto.source,
+                profilePhoto.url,
+                upsertEntries,
+              ).catch((error: unknown) => {
+                console.error(
+                  `Could not recover a photo for "${entry.term}".`,
+                  error,
+                );
               });
             }}
           />
@@ -627,10 +644,14 @@ export default function WordProfile({
             href={profilePhoto.pageURL}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Photo by ${profilePhoto.user} on ${profilePhoto.source === "openverse" ? "Openverse" : "Pixabay"}`}
+            aria-label={`Photo by ${profilePhoto.user} on ${profilePhoto.source === "openverse" ? "Openverse" : profilePhoto.source === "wikimedia" ? "Wikimedia Commons" : "Pixabay"}`}
           >
             Photo by {profilePhoto.user} ·{" "}
-            {profilePhoto.source === "openverse" ? "Openverse" : "Pixabay"}
+            {profilePhoto.source === "openverse"
+              ? "Openverse"
+              : profilePhoto.source === "wikimedia"
+                ? "Wikimedia Commons"
+                : "Pixabay"}
           </a>
         </div>
       )}
