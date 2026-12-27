@@ -11,6 +11,7 @@ import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
 import {
   db,
+  gradeLexiCard,
   mergeWordFamilyEntries,
   toggleLexiCardSaved,
   toggleLexiCardMastered,
@@ -73,7 +74,7 @@ export default function WordProfile({
   initialFormTerm,
   onBack,
 }: WordProfileProps) {
-  const { entries, cards, refreshData, upsertEntries } = useAppData();
+  const { entries, cards, now, refreshData, upsertEntries } = useAppData();
   const { openProfile, registerBackAction } = useAppNavigation();
   const lookupTerm = getLookupTerm(id);
   const contextualEntry =
@@ -124,6 +125,29 @@ export default function WordProfile({
   const photoFallbacksStarted = useRef(new Set<string>());
   const familyDiscoveryStarted = useRef(new Set<string>());
   const photoLookupStarted = useRef(new Set<string>());
+  const hardGradeVisitId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !entry ||
+      !card ||
+      hardGradeVisitId.current === entryId
+    ) {
+      return;
+    }
+    if (
+      card.saved &&
+      !card.mastered &&
+      card.fsrsCard.due.getTime() <= now
+    ) {
+      hardGradeVisitId.current = entryId;
+      void gradeLexiCard(entryId, "hard")
+        .then(() => refreshData())
+        .catch((error: unknown) => {
+          console.error(`Could not grade "${entry.term}" as Hard.`, error);
+        });
+    }
+  }, [entry, entryId, card, now, refreshData]);
 
   const saveNote = useCallback(async (): Promise<boolean> => {
     if (isSavingNote) {

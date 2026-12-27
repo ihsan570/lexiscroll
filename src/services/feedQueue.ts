@@ -131,7 +131,8 @@ function buildForYouBatch(
       const card = cardsByEntry.get(entry.id);
       return Boolean(
         card &&
-          card.reviewCount > 0 &&
+          card.saved &&
+          !card.mastered &&
           card.fsrsCard.due.getTime() <= Date.now(),
       );
     })
@@ -145,6 +146,8 @@ function buildForYouBatch(
       const card = cardsByEntry.get(entry.id);
       return (
         card !== undefined &&
+        card.saved &&
+        !card.mastered &&
         card.reviewCount > 0 &&
         card.fsrsCard.due.getTime() > Date.now()
       );
@@ -206,13 +209,27 @@ export function buildFeedQueue(
     return filteredEntries
       .filter((entry) => {
         const card = cardsByEntry.get(entry.id);
-        return card && card.reviewCount > 0 && !card.mastered &&
+        return card && card.saved && !card.mastered &&
           card.fsrsCard.due.getTime() <= now;
       })
       .sort((a, b) => {
-        const aDue = cardsByEntry.get(a.id)?.fsrsCard.due.getTime() ?? 0;
-        const bDue = cardsByEntry.get(b.id)?.fsrsCard.due.getTime() ?? 0;
-        return aDue - bDue;
+        const aCard = cardsByEntry.get(a.id);
+        const bCard = cardsByEntry.get(b.id);
+        const aReviewed = (aCard?.reviewCount ?? 0) > 0;
+        const bReviewed = (bCard?.reviewCount ?? 0) > 0;
+        if (aReviewed !== bReviewed) {
+          return aReviewed ? -1 : 1;
+        }
+        if (aReviewed) {
+          const aDue = aCard?.fsrsCard.due.getTime() ?? 0;
+          const bDue = bCard?.fsrsCard.due.getTime() ?? 0;
+          return aDue - bDue;
+        }
+        const aUpdated = aCard?.updatedAt ?? 0;
+        const bUpdated = bCard?.updatedAt ?? 0;
+        return aUpdated - bUpdated ||
+          (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
+            (b.frequencyRank ?? Number.MAX_SAFE_INTEGER);
       });
   }
 

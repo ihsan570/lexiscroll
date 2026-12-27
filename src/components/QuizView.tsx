@@ -189,6 +189,7 @@ export default function QuizView() {
   const { openProfile } = useAppNavigation();
   const [scope, setScope] = useState<QuizScope>("due");
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
+  const [dueSessionIds, setDueSessionIds] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardsByEntry = useMemo(
@@ -199,27 +200,40 @@ export default function QuizView() {
   const queueEntries = useMemo(() => {
     const answeredIds = new Set(Object.keys(answers));
     if (scope === "due") {
-      const dueEntries = entries.filter((entry) => {
-        const card = cardsByEntry.get(entry.id);
-        return Boolean(
-          card &&
-            card.reviewCount > 0 &&
-            !card.mastered &&
-            card.fsrsCard.due.getTime() <= now,
-        );
-      });
-      const sessionEntries = dueEntries.length > 0
-        ? dueEntries
-        : entries.filter((entry) => !cardsByEntry.get(entry.id)?.mastered);
-      const included = new Map(sessionEntries.map((entry) => [entry.id, entry]));
-      entries
-        .filter((entry) => answeredIds.has(entry.id))
-        .forEach((entry) => included.set(entry.id, entry));
-      return [...included.values()].sort(
-        (a, b) =>
-          (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
-          (b.frequencyRank ?? Number.MAX_SAFE_INTEGER),
-      );
+      if (dueSessionIds === null) {
+        return entries.filter((entry) => {
+          const card = cardsByEntry.get(entry.id);
+          return Boolean(
+            card &&
+              card.saved &&
+              !card.mastered &&
+              card.fsrsCard.due.getTime() <= now,
+          );
+        }).sort((a, b) => {
+          const aCard = cardsByEntry.get(a.id);
+          const bCard = cardsByEntry.get(b.id);
+          const aReviewed = (aCard?.reviewCount ?? 0) > 0;
+          const bReviewed = (bCard?.reviewCount ?? 0) > 0;
+          if (aReviewed !== bReviewed) {
+            return aReviewed ? -1 : 1;
+          }
+          if (aReviewed) {
+            const aDue = aCard?.fsrsCard.due.getTime() ?? 0;
+            const bDue = bCard?.fsrsCard.due.getTime() ?? 0;
+            return aDue - bDue;
+          }
+          const aUpdated = aCard?.updatedAt ?? 0;
+          const bUpdated = bCard?.updatedAt ?? 0;
+          return aUpdated - bUpdated ||
+            (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
+              (b.frequencyRank ?? Number.MAX_SAFE_INTEGER);
+        });
+      }
+
+      const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+      return dueSessionIds
+        .map((entryId) => entriesById.get(entryId))
+        .filter((entry): entry is LexiEntry => entry !== undefined);
     }
 
     const inScope = entries.filter((entry) => {
@@ -228,7 +242,7 @@ export default function QuizView() {
         return true;
       }
       if (scope === "saved") {
-        return card?.saved;
+        return Boolean(card?.saved && !card.mastered);
       }
       return !card?.mastered;
     });
@@ -238,7 +252,7 @@ export default function QuizView() {
         (a.frequencyRank ?? Number.MAX_SAFE_INTEGER) -
         (b.frequencyRank ?? Number.MAX_SAFE_INTEGER),
     );
-  }, [entries, cardsByEntry, scope, answers, now]);
+  }, [entries, cardsByEntry, scope, answers, now, dueSessionIds]);
 
   const questions = useMemo(
     () => queueEntries.map((entry, index) => makeQuestion(entry, index, entries)),
@@ -248,6 +262,7 @@ export default function QuizView() {
   const selectScope = (nextScope: QuizScope) => {
     setScope(nextScope);
     setAnswers({});
+    setDueSessionIds(null);
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
     }
@@ -259,6 +274,10 @@ export default function QuizView() {
   ) => {
     if (answers[question.entry.id]) {
       return;
+    }
+
+    if (scope === "due" && dueSessionIds === null) {
+      setDueSessionIds(queueEntries.map((entry) => entry.id));
     }
 
     const correct = selected === question.correctOptionId;
@@ -304,8 +323,23 @@ export default function QuizView() {
       <div className="quiz-scroller" ref={scrollerRef}>
         {questions.length === 0 ? (
           <div className="quiz-empty" role="status">
-            <h2>{scope === "saved" ? "No saved cards yet" : "Nothing to review"}</h2>
-            <p>Save a few words from your feed to build a practice queue.</p>
+            {scope === "due" ? (
+              <>
+                <h2>You&apos;re all caught up!</h2>
+                <p>Nothing is due right now.</p>
+                <button type="button" onClick={() => selectScope("saved")}>
+                  Open Saved
+                </button>
+                <button type="button" onClick={() => selectScope("mixed")}>
+                  Open Mixed
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>{scope === "saved" ? "No saved cards yet" : "No cards available"}</h2>
+                <p>Save a few words from your feed to build a practice queue.</p>
+              </>
+            )}
           </div>
         ) : (
           questions.map((question, index) => {

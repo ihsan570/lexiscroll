@@ -68,6 +68,7 @@ async function loadEntriesByRank(): Promise<LexiEntry[]> {
 
 interface TabPanelProps {
   tab: AppTab;
+  quizSessionKey: string;
   forYouState: FeedPersistentState | null;
   dataResetVersion: number;
   onForYouStateChange: (
@@ -79,6 +80,7 @@ interface TabPanelProps {
 
 function TabPanel({
   tab,
+  quizSessionKey,
   forYouState,
   dataResetVersion,
   onForYouStateChange,
@@ -95,7 +97,7 @@ function TabPanel({
         />
       );
     case "quiz":
-      return <QuizView />;
+      return <QuizView key={quizSessionKey} />;
     case "explore":
       return <ExploreView resetVersion={dataResetVersion} />;
     case "library":
@@ -345,6 +347,7 @@ function App() {
                 >
                   <TabPanel
                     tab={tab}
+                    quizSessionKey={activeTab === "quiz" ? "quiz-active" : "quiz-inactive"}
                     forYouState={forYouFeedState}
                     dataResetVersion={dataResetVersion}
                     onForYouStateChange={persistForYouState}

@@ -400,7 +400,7 @@ export async function upsertLexiEntries(
 
 export async function gradeLexiCard(
   entryId: string,
-  grade: "again" | "good",
+  grade: "again" | "hard" | "good",
 ): Promise<LexiCard | undefined> {
   const card = await db.cards.get(entryId);
   if (!card) {
@@ -408,10 +408,16 @@ export async function gradeLexiCard(
   }
 
   const scheduler = new FSRS();
+  const rating =
+    grade === "good"
+      ? Rating.Good
+      : grade === "hard"
+        ? Rating.Hard
+        : Rating.Again;
   const result = scheduler.next(
     card.fsrsCard,
     new Date(),
-    grade === "good" ? Rating.Good : Rating.Again,
+    rating,
   );
 
   const updated: LexiCard = {
@@ -475,12 +481,6 @@ export async function toggleLexiCardMastered(
       const updated: LexiCard = {
         ...card,
         mastered: !wasMastered,
-        ...(wasMastered
-          ? {
-              fsrsCard: createEmptyCard(new Date()) as Card,
-              reviewCount: 0,
-            }
-          : {}),
         updatedAt: Date.now(),
       };
       await db.cards.put(updated);
