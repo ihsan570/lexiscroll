@@ -1,4 +1,4 @@
-import { useRef, type TouchEvent } from "react";
+import { useEffect, useRef, type TouchEvent } from "react";
 
 export type HorizontalSwipeDirection = "left" | "right";
 
@@ -12,14 +12,20 @@ export function useHorizontalSwipe({
   threshold = 60,
 }: HorizontalSwipeOptions) {
   const start = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickCleanup = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      suppressClickCleanup.current?.();
+    },
+    [],
+  );
 
   const onTouchStart = (event: TouchEvent) => {
     const target = event.target;
     if (
       target instanceof Element &&
-      target.closest(
-        'button, input, textarea, select, a, [role="dialog"], [aria-modal="true"], [data-swipe-ignore="true"]',
-      )
+      target.closest('input, textarea, select, [data-no-swipe]')
     ) {
       start.current = null;
       return;
@@ -50,6 +56,23 @@ export function useHorizontalSwipe({
       Math.abs(deltaX) > threshold &&
       Math.abs(deltaX) > Math.abs(deltaY) * 1.5
     ) {
+      suppressClickCleanup.current?.();
+      const onClick = (clickEvent: MouseEvent) => {
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+        clickEvent.stopImmediatePropagation();
+        suppressClickCleanup.current?.();
+      };
+      document.addEventListener("click", onClick, true);
+      const timeoutId = window.setTimeout(() => {
+        document.removeEventListener("click", onClick, true);
+        suppressClickCleanup.current = null;
+      }, 500);
+      suppressClickCleanup.current = () => {
+        window.clearTimeout(timeoutId);
+        document.removeEventListener("click", onClick, true);
+        suppressClickCleanup.current = null;
+      };
       onSwipe(deltaX < 0 ? "left" : "right");
     }
   };

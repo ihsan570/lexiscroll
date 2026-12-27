@@ -189,6 +189,9 @@ export default function QuizView() {
   const { entries, cards, now, refreshData } = useAppData();
   const { openProfile } = useAppNavigation();
   const [scope, setScope] = useState<QuizScope>("due");
+  const [scopeSlideDirection, setScopeSlideDirection] = useState<
+    "forward" | "backward" | null
+  >(null);
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [dueSessionIds, setDueSessionIds] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -261,6 +264,13 @@ export default function QuizView() {
   );
 
   const selectScope = (nextScope: QuizScope) => {
+    const currentScopeIndex = scopes.findIndex((item) => item.id === scope);
+    const nextScopeIndex = scopes.findIndex((item) => item.id === nextScope);
+    if (currentScopeIndex !== nextScopeIndex) {
+      setScopeSlideDirection(
+        currentScopeIndex < nextScopeIndex ? "forward" : "backward",
+      );
+    }
     setScope(nextScope);
     setAnswers({});
     setDueSessionIds(null);
@@ -335,7 +345,8 @@ export default function QuizView() {
       </header>
 
       <div
-        className="quiz-scroller"
+        key={scope}
+        className={`quiz-scroller${scopeSlideDirection ? ` scope-slide-in-${scopeSlideDirection}` : ""}`}
         ref={scrollerRef}
         onTouchStart={quizSwipe.onTouchStart}
         onTouchEnd={quizSwipe.onTouchEnd}

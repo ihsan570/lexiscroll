@@ -326,6 +326,9 @@ export default function FeedView({
         ? filter.scope
         : "for-you",
   );
+  const [scopeSlideDirection, setScopeSlideDirection] = useState<
+    "forward" | "backward" | null
+  >(null);
   const generation = savedFeedState?.generation ?? 0;
   const [activeIndex, setActiveIndex] = useState(
     savedFeedState?.activeIndex ?? 0,
@@ -1011,6 +1014,11 @@ export default function FeedView({
     if (nextScope === scope) {
       return;
     }
+    const currentScopeIndex = scopes.findIndex((item) => item.id === scope);
+    const nextScopeIndex = scopes.findIndex((item) => item.id === nextScope);
+    setScopeSlideDirection(
+      currentScopeIndex < nextScopeIndex ? "forward" : "backward",
+    );
     if (scope === "for-you") {
       const scroller = scrollerRef.current;
       const scrollTop = scroller?.scrollTop ?? lastKnownScrollTop.current;
@@ -1116,8 +1124,9 @@ export default function FeedView({
       </div>
 
       <div
+        key={scope}
         ref={scrollerRef}
-        className="feed-scroller"
+        className={`feed-scroller${scopeSlideDirection ? ` scope-slide-in-${scopeSlideDirection}` : ""}`}
         onScroll={handleScroll}
         onTouchStart={feedSwipe.onTouchStart}
         onTouchEnd={feedSwipe.onTouchEnd}
