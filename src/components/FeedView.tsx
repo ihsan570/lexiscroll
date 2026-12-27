@@ -36,6 +36,7 @@ import {
 } from "../services/feedQueue";
 import { ensureEntryPhoto, recoverEntryPhoto } from "../services/photoApi";
 import { speakText } from "../services/tts";
+import { useHorizontalSwipe } from "../hooks/useHorizontalSwipe";
 import type {
   FeedMixRatios,
   LexiCard,
@@ -1041,6 +1042,19 @@ export default function FeedView({
     }
   };
 
+  const feedSwipe = useHorizontalSwipe({
+    onSwipe: (direction) => {
+      const index = scopes.findIndex((item) => item.id === scope);
+      const nextIndex =
+        direction === "left"
+          ? Math.min(scopes.length - 1, index + 1)
+          : Math.max(0, index - 1);
+      if (nextIndex !== index) {
+        changeScope(scopes[nextIndex].id);
+      }
+    },
+  });
+
   const backToLibrary = () => {
     if (onBack) {
       onBack();
@@ -1105,6 +1119,8 @@ export default function FeedView({
         ref={scrollerRef}
         className="feed-scroller"
         onScroll={handleScroll}
+        onTouchStart={feedSwipe.onTouchStart}
+        onTouchEnd={feedSwipe.onTouchEnd}
         aria-label="Scroll through vocabulary cards"
       >
         {loadError ? (

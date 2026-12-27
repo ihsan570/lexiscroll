@@ -4,6 +4,7 @@ import { useAppData } from "./AppDataContext";
 import { useAppNavigation } from "./NavigationContext";
 import { gradeLexiCard } from "../db/database";
 import { speakText } from "../services/tts";
+import { useHorizontalSwipe } from "../hooks/useHorizontalSwipe";
 import type { LexiEntry } from "../types/lexiscroll";
 
 type QuizScope = "due" | "saved" | "mixed";
@@ -268,6 +269,19 @@ export default function QuizView() {
     }
   };
 
+  const quizSwipe = useHorizontalSwipe({
+    onSwipe: (direction) => {
+      const index = scopes.findIndex((item) => item.id === scope);
+      const nextIndex =
+        direction === "left"
+          ? Math.min(scopes.length - 1, index + 1)
+          : Math.max(0, index - 1);
+      if (nextIndex !== index) {
+        selectScope(scopes[nextIndex].id);
+      }
+    },
+  });
+
   const submitAnswer = async (
     question: QuizQuestion,
     selected: string,
@@ -320,7 +334,12 @@ export default function QuizView() {
         </div>
       </header>
 
-      <div className="quiz-scroller" ref={scrollerRef}>
+      <div
+        className="quiz-scroller"
+        ref={scrollerRef}
+        onTouchStart={quizSwipe.onTouchStart}
+        onTouchEnd={quizSwipe.onTouchEnd}
+      >
         {questions.length === 0 ? (
           <div className="quiz-empty" role="status">
             {scope === "due" ? (

@@ -38,7 +38,7 @@ const tabCopy: Record<AppTab, { heading: string; description: string }> = {
     description: "Pick a word to start a focused review.",
   },
   explore: {
-    heading: "Explore",
+    heading: "Search",
     description: "Find a new word, phrase, or useful expression.",
   },
   library: {

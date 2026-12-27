@@ -1,9 +1,9 @@
 import {
   BookMarked,
   ChartNoAxesColumnIncreasing,
-  Compass,
   House,
   Library,
+  Search,
 } from "lucide-react";
 import { useAppNavigation, type AppTab } from "./NavigationContext";
 
@@ -14,7 +14,7 @@ const tabs: Array<{
 }> = [
   { id: "feed", label: "Feed", Icon: House },
   { id: "quiz", label: "Quiz", Icon: BookMarked },
-  { id: "explore", label: "Explore", Icon: Compass },
+  { id: "explore", label: "Search", Icon: Search },
   { id: "library", label: "Library", Icon: Library },
   { id: "stats", label: "Stats", Icon: ChartNoAxesColumnIncreasing },
 ];
@@ -31,7 +31,7 @@ export default function BottomNav() {
       {tabs.map(({ id, label, Icon }) => (
         <button
           key={id}
-          className={`bottom-nav__item${id === "explore" ? " bottom-nav__item--center" : ""}${activeTab === id ? " is-active" : ""}`}
+          className={`bottom-nav__item${activeTab === id ? " is-active" : ""}`}
           type="button"
           role="tab"
           aria-selected={activeTab === id}
